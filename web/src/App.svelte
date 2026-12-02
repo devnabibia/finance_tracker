@@ -196,6 +196,7 @@
     </section>
   </main>
 </div>
+{/if}
 
 {#if showModal && authenticated}
   <div class="modal-backdrop" role="presentation" on:click={(e) => e.target === e.currentTarget && (showModal = false)}>
