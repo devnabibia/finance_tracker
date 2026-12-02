@@ -11,6 +11,7 @@
   let authError = '';
   let authForm = { name: '', email: '', password: '' };
   let currentUser = null;
+  let currentTime = new Date();
   let summary = { balance: 0, income: 0, expenses: 0, savingsRate: 0, monthlyIncome: 0, monthlySpend: 0 };
   let transactions = [];
   let loading = true;
@@ -27,12 +28,15 @@
   ];
   const categories = ['Food & dining','Housing','Transport','Shopping','Health','Salary','Freelance','Bills','Other'];
   $: filtered = transactions.filter(t => (t.description + ' ' + t.category).toLowerCase().includes(query.toLowerCase()));
-  $: monthLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  $: monthLabel = currentTime.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  $: greeting = currentTime.getHours() >= 5 && currentTime.getHours() < 12 ? 'Good morning' : currentTime.getHours() >= 12 && currentTime.getHours() < 17 ? 'Good afternoon' : 'Good evening';
+  $: firstName = currentUser?.name?.trim().split(/\\s+/)[0] || 'there';
+  $: userInitials = (currentUser?.name || currentUser?.email || 'U').trim().split(/\\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
   $: spentPercent = summary.monthlyIncome ? Math.min(100, Math.round(summary.monthlySpend / summary.monthlyIncome * 100)) : 0;
   $: maxAmount = Math.max(1, ...transactions.slice(0,7).map(t => t.amount));
 
 
-  onMount(checkSession);
+  onMount(() => {\n    checkSession();\n    const clock = setInterval(() => currentTime = new Date(), 60_000);\n    return () => clearInterval(clock);\n  });
   async function checkSession() {
     try {
       const response = await fetch(API + '/api/auth/me', { credentials: 'include' });
@@ -121,7 +125,7 @@
 <div class="app-shell">
   <aside class="sidebar">
     <a class="brand" href="/" aria-label="Ledger home"><span class="brand-mark"><Wallet size={21}/></span><span>ledger<span class="brand-dot">.</span></span></a>
-    <div class="workspace"><span class="avatar">DN</span><span class="workspace-copy"><strong>Personal workspace</strong><small>Free plan</small></span><ChevronDown size={15}/></div>
+    <div class="workspace"><span class="avatar">{userInitials}</span><span class="workspace-copy"><strong>Personal workspace</strong><small>Free plan</small></span><ChevronDown size={15}/></div>
     <p class="nav-caption">WORKSPACE</p>
     <nav>
       {#each nav as item}
@@ -134,20 +138,20 @@
     <div class="sidebar-bottom">
       <div class="upgrade-card"><div class="upgrade-icon">✦</div><strong>Make your money work</strong><p>Build better habits with a clear monthly plan.</p><button on:click={() => active = 'Insights'}>Explore insights <ArrowUpRight size={14}/></button></div>
       <button class="nav-item muted" on:click={logout}><Settings size={18}/><span>Sign out</span></button>
-      <div class="profile"><div class="avatar profile-avatar">DN</div><div class="profile-copy"><strong>{currentUser?.name || "Your account"}</strong><small>{currentUser?.email || "Personal account"}</small></div><MoreHorizontal size={18}/></div>
+      <div class="profile"><div class="avatar profile-avatar">{userInitials}</div><div class="profile-copy"><strong>{currentUser?.name || "Your account"}</strong><small>{currentUser?.email || "Personal account"}</small></div><MoreHorizontal size={18}/></div>
     </div>
   </aside>
 
   <main class="main">
     <header class="topbar">
       <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong>{active}</strong></div>
-      <div class="top-actions"><span class="secure"><span></span> Private workspace</span><button class="icon-button" aria-label="Notifications"><Bell size={18}/><i></i></button><div class="top-avatar">DN</div></div>
+      <div class="top-actions"><span class="secure"><span></span> Private workspace</span><button class="icon-button" aria-label="Notifications"><Bell size={18}/><i></i></button><div class="top-avatar">{userInitials}</div></div>
     </header>
 
     <section class="content">
       {#if error}<div class="error-banner">{error}<button on:click={loadData}>Retry</button></div>{/if}
       <div class="page-heading">
-        <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>Good morning, Dennis <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
+        <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>{greeting}, {firstName} <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
         <div class="heading-actions"><button class="button secondary" on:click={exportCSV}><Download size={16}/> Export</button><button class="button primary" on:click={() => showModal = true}><Plus size={17}/> Add transaction</button></div>
       </div>
 
