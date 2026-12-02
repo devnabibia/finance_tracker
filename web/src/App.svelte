@@ -44,7 +44,7 @@
     authBusy = true; authError = '';
     try {
       const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
-      const response = await fetch(API + endpoint, { method: 'POST', credentials: 'include', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authForm) });
+      const response = await fetch(API + endpoint, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authForm) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Authentication failed');
       currentUser = body; authenticated = true; authForm = { name: '', email: '', password: '' }; await loadData();
