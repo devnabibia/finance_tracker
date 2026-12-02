@@ -1,76 +1,86 @@
 # Ledger — Personal Finance Tracker
 
-A modern personal finance dashboard rebuilt with **Go** and **Svelte**. The original React application remains in the repository while the new implementation lives in `api/` and `web/`.
+Ledger is a personal finance tracker with a Svelte frontend and Go API. The multi-user deployment uses PostgreSQL, password hashing and server-side sessions. Every transaction is scoped to its owner.
 
 ## Features
 
-- Responsive dashboard with balance, income, expenses and savings rate
-- Income and expense transactions with categories, dates and notes
-- Monthly cash-flow summary
-- Transaction search and CSV export
-- SQLite persistence with starter demo transactions
-- Go REST API and Svelte/Vite frontend
+- Individual account registration and sign-in
+- Secure password hashing with bcrypt
+- HttpOnly session cookies; raw session tokens are never stored in the database
+- Per-user transaction listing, creation, deletion and summary calculations
+- PostgreSQL persistence
+- CSV export from the browser
 
-## Stack
+## Project structure
 
-- Go 1.23+
-- SQLite via `modernc.org/sqlite` (pure Go driver)
-- Svelte 4 + Vite
-- Lucide Svelte icons
+- `api/` — Go HTTP API and PostgreSQL migrations
+- `web/` — Svelte 4 + Vite frontend
 
-## Run locally
+## Run the API
 
-### API
+Requires Go 1.23+ and PostgreSQL 14+.
 
-```sh
+Set environment variables:
+
+```bash
+export DATABASE_URL='postgres://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require'
+export FRONTEND_ORIGIN='http://localhost:5173'
+export COOKIE_SECURE=false
+```
+
+Then:
+
+```bash
 cd api
 go mod tidy
+go test ./...
 go run .
 ```
 
-API starts at `http://localhost:8080`. It creates `api/data/finance.db` automatically and inserts demo transactions on first run.
+The API listens on `:8080`. Migrations run automatically at startup. No demo financial records are inserted into new accounts.
 
-### Frontend
+## Run the frontend
 
-In a second terminal:
+In another terminal:
 
-```sh
+```bash
 cd web
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Vite proxies `/api` requests to the Go server.
+Set `VITE_API_URL` to the API origin when the frontend and API are hosted on different domains. The API must allow the exact frontend origin through `FRONTEND_ORIGIN`. Browser requests use credentials so the HttpOnly session cookie is sent.
 
-## API
+## Production configuration
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/health` | Health check |
-| GET | `/api/summary` | Account totals and current-month cash flow |
-| GET | `/api/transactions` | Latest 100 transactions |
-| POST | `/api/transactions` | Create a transaction |
-| DELETE | `/api/transactions/:id` | Delete a transaction |
+Configure these values on the API service:
 
-Example transaction:
+- `DATABASE_URL`: Render PostgreSQL **internal** connection string (keep it secret; never commit it)
+- `FRONTEND_ORIGIN`: exact deployed Vercel origin, including `https://`
+- `COOKIE_SECURE`: `true` (or leave unset)
 
-```json
-{
-  "description": "Client payment",
-  "category": "Freelance",
-  "kind": "income",
-  "amount": 12500,
-  "date": "2026-12-02"
-}
-```
+Configure this value in the Vercel frontend project:
 
-## Configuration
+- `VITE_API_URL`: public HTTPS URL of the Go API, without a trailing slash
 
-- `ADDR`: API listen address (default `:8080`)
-- `DATABASE_PATH`: SQLite database path (default `./data/finance.db`)
-- `FRONTEND_ORIGIN`: allowed frontend origin for CORS (default `http://localhost:5173`)
-- `VITE_API_URL`: optional API base URL for the frontend
+Redeploy the frontend after changing `VITE_API_URL`.
 
-## Next production steps
+## Security notes
 
-Before using this with real financial records, add user authentication, per-user data ownership, secure deployment secrets, backups, rate limiting, and HTTPS. This starter currently has a single local database and is intended for development/demo use.
+- Passwords must be at least 12 characters and are hashed using bcrypt.
+- Session cookies are HttpOnly, Secure in production, SameSite=None, and expire after seven days.
+- Transaction reads, updates and deletes always include the authenticated user's ID.
+- The API does not seed shared sample transactions.
+- Use HTTPS in production. Configure a managed PostgreSQL backup/retention plan before storing important financial records.
+- Add rate limiting, email verification, password reset and CSRF protections before treating the service as a mature financial product.
+
+## API routes
+
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/auth/me`
+- `GET /api/health`
+- `GET /api/summary` (authenticated)
+- `GET|POST /api/transactions` (authenticated)
+- `DELETE /api/transactions/{id}` (authenticated)
