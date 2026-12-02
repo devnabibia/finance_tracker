@@ -197,7 +197,7 @@
   </main>
 </div>
 
-{#if showModal}
+{#if showModal && authenticated}
   <div class="modal-backdrop" role="presentation" on:click={(e) => e.target === e.currentTarget && (showModal = false)}>
     <form class="transaction-modal" on:submit|preventDefault={addTransaction}>
       <div class="modal-heading"><div><span class="eyebrow">NEW ENTRY</span><h2>Add transaction</h2></div><button type="button" class="icon-button" aria-label="Close" on:click={() => showModal = false}><X size={19}/></button></div>
