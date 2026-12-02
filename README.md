@@ -2,6 +2,8 @@
 
 Ledger is a personal finance tracker with a Svelte frontend and Go API. The multi-user deployment uses PostgreSQL, password hashing and server-side sessions. Every transaction is scoped to its owner.
 
+**Live Finance Tracker:** https://finance-tracker-9481-git-main-devnabibias-projects.vercel.app
+
 ## Features
 
 - Individual account registration and sign-in
