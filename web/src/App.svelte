@@ -30,13 +30,17 @@
   $: filtered = transactions.filter(t => (t.description + ' ' + t.category).toLowerCase().includes(query.toLowerCase()));
   $: monthLabel = currentTime.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   $: greeting = currentTime.getHours() >= 5 && currentTime.getHours() < 12 ? 'Good morning' : currentTime.getHours() >= 12 && currentTime.getHours() < 17 ? 'Good afternoon' : 'Good evening';
-  $: firstName = currentUser?.name?.trim().split(/\\s+/)[0] || 'there';
-  $: userInitials = (currentUser?.name || currentUser?.email || 'U').trim().split(/\\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
+  $: firstName = currentUser?.name?.trim().split(/\s+/)[0] || 'there';
+  $: userInitials = (currentUser?.name || currentUser?.email || 'U').trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
   $: spentPercent = summary.monthlyIncome ? Math.min(100, Math.round(summary.monthlySpend / summary.monthlyIncome * 100)) : 0;
   $: maxAmount = Math.max(1, ...transactions.slice(0,7).map(t => t.amount));
 
 
-  onMount(() => {\n    checkSession();\n    const clock = setInterval(() => currentTime = new Date(), 60_000);\n    return () => clearInterval(clock);\n  });
+  onMount(() => {
+    checkSession();
+    const clock = setInterval(() => currentTime = new Date(), 60_000);
+    return () => clearInterval(clock);
+  });
   async function checkSession() {
     try {
       const response = await fetch(API + '/api/auth/me', { credentials: 'include' });
