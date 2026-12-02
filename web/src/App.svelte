@@ -1,0 +1,161 @@
+<script>
+  import { onMount } from 'svelte';
+  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown } from 'lucide-svelte';
+
+  const API = import.meta.env.VITE_API_URL || '';
+  let active = 'Overview';
+  let summary = { balance: 0, income: 0, expenses: 0, savingsRate: 0, monthlyIncome: 0, monthlySpend: 0 };
+  let transactions = [];
+  let loading = true;
+  let error = '';
+  let query = '';
+  let showModal = false;
+  let saving = false;
+  let form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: new Date().toISOString().slice(0,10) };
+
+  const nav = [
+    { label: 'Overview', icon: LayoutDashboard },
+    { label: 'Transactions', icon: ArrowLeftRight },
+    { label: 'Insights', icon: ChartNoAxesCombined }
+  ];
+  const categories = ['Food & dining','Housing','Transport','Shopping','Health','Salary','Freelance','Bills','Other'];
+  $: filtered = transactions.filter(t => (t.description + ' ' + t.category).toLowerCase().includes(query.toLowerCase()));
+  $: monthLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  $: spentPercent = summary.monthlyIncome ? Math.min(100, Math.round(summary.monthlySpend / summary.monthlyIncome * 100)) : 0;
+  $: maxAmount = Math.max(1, ...transactions.slice(0,7).map(t => t.amount));
+
+  onMount(loadData);
+  async function loadData() {
+    loading = true; error = '';
+    try {
+      const [s, t] = await Promise.all([fetch(API + '/api/summary'), fetch(API + '/api/transactions')]);
+      if (!s.ok || !t.ok) throw new Error('The API did not respond. Start the Go server and try again.');
+      summary = await s.json(); transactions = await t.json();
+    } catch (e) { error = e.message || 'Could not connect to the finance API.'; }
+    finally { loading = false; }
+  }
+  function money(value) {
+    return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(value || 0);
+  }
+  function dateLabel(value) {
+    return new Date(value + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  }
+  async function addTransaction() {
+    if (!form.description.trim() || Number(form.amount) <= 0) return;
+    saving = true;
+    try {
+      const response = await fetch(API + '/api/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, amount: Number(form.amount) }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Could not save transaction');
+      showModal = false; form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: new Date().toISOString().slice(0,10) };
+      await loadData();
+    } catch (e) { error = e.message; }
+    finally { saving = false; }
+  }
+  async function removeTransaction(id) {
+    if (!confirm('Delete this transaction?')) return;
+    try { const res = await fetch(API + '/api/transactions/' + id, { method: 'DELETE' }); if (!res.ok) throw new Error('Delete failed'); await loadData(); }
+    catch (e) { error = e.message; }
+  }
+  function exportCSV() {
+    const rows = [['Date','Description','Category','Type','Amount'], ...filtered.map(t => [t.date,t.description,t.category,t.kind,t.amount])];
+    const csv = rows.map(row => row.map(v => '"' + String(v).replaceAll('"','""') + '"').join(',')).join('\n');
+    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'ledger-transactions.csv'; link.click(); URL.revokeObjectURL(link.href);
+  }
+</script>
+
+<svelte:head><title>Ledger — Your money, in focus</title></svelte:head>
+
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Ledger home"><span class="brand-mark"><Wallet size={21}/></span><span>ledger<span class="brand-dot">.</span></span></a>
+    <div class="workspace"><span class="avatar">DN</span><span class="workspace-copy"><strong>Personal workspace</strong><small>Free plan</small></span><ChevronDown size={15}/></div>
+    <p class="nav-caption">WORKSPACE</p>
+    <nav>
+      {#each nav as item}
+        <button class:active={active === item.label} class="nav-item" on:click={() => active = item.label}>
+          <svelte:component this={item.icon} size={18}/><span>{item.label}</span>
+          {#if item.label === 'Transactions'}<span class="nav-count">{transactions.length}</span>{/if}
+        </button>
+      {/each}
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="upgrade-card"><div class="upgrade-icon">✦</div><strong>Make your money work</strong><p>Build better habits with a clear monthly plan.</p><button on:click={() => active = 'Insights'}>Explore insights <ArrowUpRight size={14}/></button></div>
+      <button class="nav-item muted"><Settings size={18}/><span>Settings</span></button>
+      <div class="profile"><div class="avatar profile-avatar">DN</div><div class="profile-copy"><strong>Dennis Nangendo</strong><small>Personal account</small></div><MoreHorizontal size={18}/></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="breadcrumb"><span>Workspace</span><span class="crumb-slash">/</span><strong>{active}</strong></div>
+      <div class="top-actions"><span class="secure"><span></span> Private workspace</span><button class="icon-button" aria-label="Notifications"><Bell size={18}/><i></i></button><div class="top-avatar">DN</div></div>
+    </header>
+
+    <section class="content">
+      {#if error}<div class="error-banner">{error}<button on:click={loadData}>Retry</button></div>{/if}
+      <div class="page-heading">
+        <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>Good morning, Dennis <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
+        <div class="heading-actions"><button class="button secondary" on:click={exportCSV}><Download size={16}/> Export</button><button class="button primary" on:click={() => showModal = true}><Plus size={17}/> Add transaction</button></div>
+      </div>
+
+      <div class="period-row"><div class="period-pill"><CalendarDays size={15}/>{monthLabel}<ChevronDown size={14}/></div><span class="updated">Updated just now <span class="live-dot"></span></span></div>
+
+      <div class="stat-grid">
+        <article class="stat-card balance-card"><div class="stat-top"><span>Total balance</span><span class="stat-icon balance-icon"><Wallet size={17}/></span></div><div class="stat-value">{money(summary.balance)}</div><div class="stat-foot"><span class="trend positive"><ArrowUpRight size={14}/> Your net position</span><span class="stat-note">Across all activity</span></div><div class="balance-spark"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></article>
+        <article class="stat-card"><div class="stat-top"><span>Income</span><span class="stat-icon income-icon"><ArrowDownRight size={17}/></span></div><div class="stat-value">{money(summary.income)}</div><div class="stat-foot"><span class="trend positive"><ArrowUpRight size={14}/> Total received</span><span class="stat-note">All time</span></div><div class="mini-bars income-bars"><i style="height:35%"></i><i style="height:48%"></i><i style="height:40%"></i><i style="height:68%"></i><i style="height:54%"></i><i style="height:80%"></i><i style="height:65%"></i><i style="height:100%"></i></div></article>
+        <article class="stat-card"><div class="stat-top"><span>Expenses</span><span class="stat-icon expense-icon"><ArrowUpRight size={17}/></span></div><div class="stat-value">{money(summary.expenses)}</div><div class="stat-foot"><span class="trend neutral">Total outflow</span><span class="stat-note">All time</span></div><div class="mini-bars expense-bars"><i style="height:38%"></i><i style="height:64%"></i><i style="height:48%"></i><i style="height:75%"></i><i style="height:45%"></i><i style="height:88%"></i><i style="height:60%"></i><i style="height:72%"></i></div></article>
+        <article class="stat-card"><div class="stat-top"><span>Savings rate</span><span class="stat-icon savings-icon"><ChartNoAxesCombined size={17}/></span></div><div class="stat-value">{Math.round(summary.savingsRate)}<small>%</small></div><div class="stat-foot"><span class="trend positive">Income minus expenses</span><span class="stat-note">Overall</span></div><div class="savings-track"><span style={'width:' + Math.max(0,Math.min(100,summary.savingsRate)) + '%'}></span></div></article>
+      </div>
+
+      <div class="section-grid">
+        <section class="panel spending-panel">
+          <div class="panel-heading"><div><h2>Monthly cash flow</h2><p>Income and spending this month</p></div><button class="more-button"><MoreHorizontal size={20}/></button></div>
+          <div class="cashflow-total"><strong>{money(summary.monthlyIncome - summary.monthlySpend)}</strong><span class="cashflow-label">Net cash flow</span></div>
+          <div class="flow-legend"><span><i class="legend-income"></i>Income <strong>{money(summary.monthlyIncome)}</strong></span><span><i class="legend-expense"></i>Expenses <strong>{money(summary.monthlySpend)}</strong></span></div>
+          <div class="flow-visual"><div class="flow-line"></div><div class="flow-columns"><div class="flow-column"><div class="flow-bar income-bar" style={'height:' + Math.max(14,Math.min(100,summary.monthlyIncome/(Math.max(1,summary.monthlyIncome,summary.monthlySpend))*100)) + '%'}></div><small>Income</small></div><div class="flow-column"><div class="flow-bar expense-bar" style={'height:' + Math.max(14,Math.min(100,summary.monthlySpend/(Math.max(1,summary.monthlyIncome,summary.monthlySpend))*100)) + '%'}></div><small>Expenses</small></div></div></div>
+          <div class="spending-foot"><span>You're using <strong>{spentPercent}%</strong> of this month's income</span><div class="progress-track"><span style={'width:' + spentPercent + '%'}></span></div></div>
+        </section>
+
+        <section class="panel transactions-panel">
+          <div class="panel-heading"><div><h2>Recent transactions</h2><p>Your latest money movements</p></div><button class="text-link" on:click={() => active = 'Transactions'}>View all <ArrowUpRight size={14}/></button></div>
+          <div class="transaction-list">
+            {#if loading}<div class="empty-state">Loading your transactions…</div>
+            {:else if transactions.length === 0}<div class="empty-state">No transactions yet. Add your first one.</div>
+            {:else}
+              {#each transactions.slice(0,5) as t}
+                <div class="transaction-row"><div class="transaction-symbol" class:income-symbol={t.kind==='income'}>{#if t.kind==='income'}<ArrowDownRight size={17}/>{:else}<ArrowUpRight size={17}/>{/if}</div><div class="transaction-info"><strong>{t.description}</strong><span>{t.category} · {dateLabel(t.date)}</span></div><div class="transaction-amount" class:positive-amount={t.kind==='income'}>{t.kind==='income'?'+':'−'}{money(t.amount)}</div></div>
+              {/each}
+            {/if}
+          </div>
+        </section>
+      </div>
+
+      <section class="panel all-transactions">
+        <div class="panel-heading"><div><h2>All transactions</h2><p>Keep track of every shilling</p></div><div class="table-actions"><label class="search-box"><Search size={16}/><input bind:value={query} placeholder="Search transactions…"/></label><button class="button secondary small" on:click={exportCSV}><Download size={15}/> CSV</button></div></div>
+        <div class="table-wrap"><table><thead><tr><th>TRANSACTION</th><th>CATEGORY</th><th>DATE</th><th>TYPE</th><th class="amount-head">AMOUNT</th><th></th></tr></thead><tbody>
+          {#each filtered as t}
+            <tr><td><div class="table-description"><span class="table-icon">{t.kind==='income'?'↙':'↗'}</span><strong>{t.description}</strong></div></td><td><span class="category-tag">{t.category}</span></td><td class="date-cell">{dateLabel(t.date)}</td><td><span class="type-tag" class:income-tag={t.kind==='income'}>{t.kind}</span></td><td class="amount-cell" class:positive-amount={t.kind==='income'}>{t.kind==='income'?'+':'−'}{money(t.amount)}</td><td><button class="delete-button" aria-label="Delete transaction" on:click={() => removeTransaction(t.id)}><Trash2 size={15}/></button></td></tr>
+          {/each}
+          {#if filtered.length === 0}<tr><td colspan="6" class="empty-table">Nothing matches your search.</td></tr>{/if}
+        </tbody></table></div>
+      </section>
+      <footer class="page-footer"><span>© 2026 Ledger. Your money, your clarity.</span><span><span class="footer-dot"></span> Data stored locally in your finance database</span></footer>
+    </section>
+  </main>
+</div>
+
+{#if showModal}
+  <div class="modal-backdrop" role="presentation" on:click={(e) => e.target === e.currentTarget && (showModal = false)}>
+    <form class="transaction-modal" on:submit|preventDefault={addTransaction}>
+      <div class="modal-heading"><div><span class="eyebrow">NEW ENTRY</span><h2>Add transaction</h2></div><button type="button" class="icon-button" aria-label="Close" on:click={() => showModal = false}><X size={19}/></button></div>
+      <div class="kind-toggle"><button type="button" class:chosen={form.kind==='expense'} on:click={() => form.kind='expense'}>Expense</button><button type="button" class:chosen={form.kind==='income'} on:click={() => form.kind='income'}>Income</button></div>
+      <label class="field"><span>Description</span><input bind:value={form.description} placeholder="e.g. Weekly groceries" required maxlength="120"/></label>
+      <label class="field"><span>Amount (KES)</span><input type="number" min="1" step="0.01" bind:value={form.amount} placeholder="0.00" required/></label>
+      <label class="field"><span>Category</span><select bind:value={form.category}>{#each categories as category}<option>{category}</option>{/each}</select></label>
+      <label class="field"><span>Date</span><input type="date" bind:value={form.date} required/></label>
+      {#if error}<p class="form-error">{error}</p>{/if}
+      <button class="button primary submit-button" type="submit" disabled={saving}>{saving?'Saving…': 'Save transaction'} <Check size={16}/></button>
+    </form>
+  </div>
+{/if}
