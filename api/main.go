@@ -4,9 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -37,11 +39,12 @@ type Server struct{ db *sql.DB }
 
 func main() {
 	path := env("DATABASE_PATH", "./data/finance.db")
-	if err := os.MkdirAll("./data", 0755); err != nil { log.Fatal(err) }
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil { log.Fatal(err) }
 	db, err := sql.Open("sqlite", path)
 	if err != nil { log.Fatal(err) }
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil { log.Fatal(err) }
 	if err := migrate(db); err != nil { log.Fatal(err) }
 	if err := seed(db); err != nil { log.Fatal(err) }
 
@@ -55,7 +58,8 @@ func main() {
 	handler := cors(mux)
 	addr := env("ADDR", ":8080")
 	log.Printf("Finance API listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, handler))
+	server := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Fatal(server.ListenAndServe())
 }
 
 func migrate(db *sql.DB) error {
@@ -89,9 +93,10 @@ func seed(db *sql.DB) error {
 	return nil
 }
 
-func (s *Server) health(w http.ResponseWriter,r *http.Request) { jsonResponse(w,200,map[string]string{"status":"ok"}) }
+func (s *Server) health(w http.ResponseWriter,r *http.Request) { if r.Method != http.MethodGet { w.Header().Set("Allow","GET"); jsonResponse(w,405,map[string]string{"error":"Method not allowed"}); return }; jsonResponse(w,200,map[string]string{"status":"ok"}) }
 
 func (s *Server) summary(w http.ResponseWriter,r *http.Request) {
+	if r.Method != http.MethodGet { w.Header().Set("Allow","GET"); jsonResponse(w,405,map[string]string{"error":"Method not allowed"}); return }
 	var out Summary
 	err := s.db.QueryRow(`SELECT
 		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE -amount END),0),
@@ -108,21 +113,29 @@ func (s *Server) summary(w http.ResponseWriter,r *http.Request) {
 func (s *Server) transactions(w http.ResponseWriter,r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		rows,err:=s.db.Query("SELECT id,description,category,kind,amount,date,created_at FROM transactions ORDER BY date DESC,id DESC LIMIT 100")
+		limit, err := parseLimit(r.URL.Query().Get("limit"))
+		if err != nil { jsonResponse(w,400,map[string]string{"error":"limit must be between 1 and 100"}); return }
+		offset, err := parseOffset(r.URL.Query().Get("offset"))
+		if err != nil { jsonResponse(w,400,map[string]string{"error":"offset must be a non-negative integer"}); return }
+		rows,err:=s.db.Query("SELECT id,description,category,kind,amount,date,created_at FROM transactions ORDER BY date DESC,id DESC LIMIT ? OFFSET ?",limit,offset)
 		if err!=nil { jsonResponse(w,500,map[string]string{"error":"Could not load transactions"}); return }
 		defer rows.Close()
 		items:=[]Transaction{}
 		for rows.Next(){ var t Transaction; var created string; if err:=rows.Scan(&t.ID,&t.Description,&t.Category,&t.Kind,&t.Amount,&t.Date,&created);err!=nil{jsonResponse(w,500,map[string]string{"error":"Could not read transactions"});return}; t.CreatedAt,_=time.Parse("2006-01-02 15:04:05",created); items=append(items,t) }
+		if err:=rows.Err();err!=nil{jsonResponse(w,500,map[string]string{"error":"Could not read transactions"});return}
 		jsonResponse(w,200,items)
 	case http.MethodPost:
 		var t Transaction
-		if err:=json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20)).Decode(&t);err!=nil{jsonResponse(w,400,map[string]string{"error":"Invalid JSON"});return}
+		decoder := json.NewDecoder(http.MaxBytesReader(w,r.Body,1<<20))
+		decoder.DisallowUnknownFields()
+		if err:=decoder.Decode(&t);err!=nil{jsonResponse(w,400,map[string]string{"error":"Invalid JSON or unknown field"});return}
+		if err:=decoder.Decode(&struct{}{});err != io.EOF { jsonResponse(w,400,map[string]string{"error":"Request must contain a single JSON object"}); return }
 		t.Description=strings.TrimSpace(t.Description); t.Category=strings.TrimSpace(t.Category)
-		if t.Description==""||t.Category==""||t.Amount<=0|| (t.Kind!="income"&&t.Kind!="expense"){jsonResponse(w,400,map[string]string{"error":"Description, category, positive amount and valid type are required"});return}
-		if _,err:=time.Parse("2006-01-02",t.Date);err!=nil{jsonResponse(w,400,map[string]string{"error":"Date must use YYYY-MM-DD"});return}
+		if t.Description==""||len(t.Description)>200||t.Category==""||len(t.Category)>80||t.Amount<=0|| (t.Kind!="income"&&t.Kind!="expense"){jsonResponse(w,400,map[string]string{"error":"Description, category, positive amount and valid type are required"});return}
+		parsedDate,dateErr:=time.Parse("2006-01-02",t.Date);if dateErr!=nil||parsedDate.Format("2006-01-02")!=t.Date{jsonResponse(w,400,map[string]string{"error":"Date must be a valid date in YYYY-MM-DD format"});return}
 		res,err:=s.db.Exec("INSERT INTO transactions(description,category,kind,amount,date) VALUES(?,?,?,?,?)",t.Description,t.Category,t.Kind,t.Amount,t.Date)
 		if err!=nil{jsonResponse(w,500,map[string]string{"error":"Could not save transaction"});return}
-		t.ID,_=res.LastInsertId(); jsonResponse(w,201,t)
+		t.ID,err=res.LastInsertId(); if err != nil { jsonResponse(w,500,map[string]string{"error":"Could not identify saved transaction"}); return }; t.CreatedAt=time.Now().UTC(); jsonResponse(w,201,t)
 	default:
 		w.Header().Set("Allow","GET, POST"); jsonResponse(w,405,map[string]string{"error":"Method not allowed"})
 	}
@@ -138,7 +151,8 @@ func (s *Server) transactionByID(w http.ResponseWriter,r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func jsonResponse(w http.ResponseWriter,status int,value any){w.Header().Set("Content-Type","application/json");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(value)}
+func jsonResponse(w http.ResponseWriter,status int,value any){w.Header().Set("Content-Type","application/json; charset=utf-8");w.Header().Set("X-Content-Type-Options","nosniff");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(value)}
+func parseLimit(raw string) (int, error) { if raw == "" { return 100, nil }; n, err := strconv.Atoi(raw); if err != nil || n < 1 || n > 100 { return 0, errors.New("invalid limit") }; return n, nil }
+func parseOffset(raw string) (int, error) { if raw == "" { return 0, nil }; n, err := strconv.Atoi(raw); if err != nil || n < 0 { return 0, errors.New("invalid offset") }; return n, nil }
 func env(key,fallback string)string{if v:=os.Getenv(key);v!=""{return v};return fallback}
-func cors(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("Access-Control-Allow-Origin",env("FRONTEND_ORIGIN","http://localhost:5173"));w.Header().Set("Access-Control-Allow-Headers","Content-Type");w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS");if r.Method==http.MethodOptions{w.WriteHeader(http.StatusNoContent);return};next.ServeHTTP(w,r)})}
-var _ = errors.New
+func cors(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){origin:=r.Header.Get("Origin");allowed:=env("FRONTEND_ORIGIN","http://localhost:5173");w.Header().Add("Vary","Origin");if origin!="" && origin==allowed { w.Header().Set("Access-Control-Allow-Origin",allowed) };if r.Method==http.MethodOptions { if origin!="" && origin!=allowed { http.Error(w,"Origin not allowed",http.StatusForbidden); return };w.Header().Set("Access-Control-Allow-Headers","Content-Type");w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS");w.WriteHeader(http.StatusNoContent);return };next.ServeHTTP(w,r)})}

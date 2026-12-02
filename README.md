@@ -48,7 +48,7 @@ Open `http://localhost:5173`. Vite proxies `/api` requests to the Go server.
 |---|---|---|
 | GET | `/api/health` | Health check |
 | GET | `/api/summary` | Account totals and current-month cash flow |
-| GET | `/api/transactions` | Latest 100 transactions |
+| GET | `/api/transactions?limit=50&offset=0` | Paginated transactions (limit 1–100; defaults to 100 and 0) |
 | POST | `/api/transactions` | Create a transaction |
 | DELETE | `/api/transactions/:id` | Delete a transaction |
 
@@ -63,6 +63,13 @@ Example transaction:
   "date": "2026-12-02"
 }
 ```
+
+## API validation and reliability
+
+- Transaction creation rejects invalid calendar dates, unknown JSON fields, oversized descriptions/categories, and invalid amounts/types.
+- Transaction list pagination uses `limit` (1–100) and `offset` (0 or greater).
+- The HTTP server uses request timeouts, and CORS preflight requests are restricted to the configured frontend origin.
+- Basic handler tests cover pagination validation and transaction input validation. Run them with `cd api && go test ./...`.
 
 ## Configuration
 
