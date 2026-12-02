@@ -1,0 +1,9 @@
+{
+  "name": "finance-tracker-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": { "dev": "vite --host 0.0.0.0", "build": "vite build", "preview": "vite preview" },
+  "dependencies": { "lucide-svelte": "^0.468.0", "svelte": "^4.2.19" },
+  "devDependencies": { "@sveltejs/vite-plugin-svelte": "^3.1.2", "vite": "^5.4.11" }
+}
