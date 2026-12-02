@@ -83,7 +83,7 @@
     if (!form.description.trim() || Number(form.amount) <= 0) return;
     saving = true;
     try {
-      const response = await fetch(API + '/api/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, amount: Number(form.amount) }) });
+      const response = await fetch(API + '/api/transactions', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, amount: Number(form.amount) }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Could not save transaction');
       showModal = false; form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: new Date().toISOString().slice(0,10) };
