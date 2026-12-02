@@ -4,6 +4,13 @@
 
   const API = import.meta.env.VITE_API_URL || '';
   let active = 'Overview';
+  let authenticated = false;
+  let authChecking = true;
+  let authMode = 'login';
+  let authBusy = false;
+  let authError = '';
+  let authForm = { name: '', email: '', password: '' };
+  let currentUser = null;
   let summary = { balance: 0, income: 0, expenses: 0, savingsRate: 0, monthlyIncome: 0, monthlySpend: 0 };
   let transactions = [];
   let loading = true;
@@ -24,11 +31,35 @@
   $: spentPercent = summary.monthlyIncome ? Math.min(100, Math.round(summary.monthlySpend / summary.monthlyIncome * 100)) : 0;
   $: maxAmount = Math.max(1, ...transactions.slice(0,7).map(t => t.amount));
 
-  onMount(loadData);
+
+  onMount(checkSession);
+  async function checkSession() {
+    try {
+      const response = await fetch(API + '/api/auth/me', { credentials: 'include' });
+      if (response.ok) { currentUser = await response.json(); authenticated = true; await loadData(); }
+    } catch (_) {}
+    finally { authChecking = false; }
+  }
+  async function submitAuth() {
+    authBusy = true; authError = '';
+    try {
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const response = await fetch(API + endpoint, { method: 'POST', credentials: 'include', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(authForm) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Authentication failed');
+      currentUser = body; authenticated = true; authForm = { name: '', email: '', password: '' }; await loadData();
+    } catch (e) { authError = e.message || 'Could not connect to the server.'; }
+    finally { authBusy = false; }
+  }
+  async function logout() {
+    await fetch(API + '/api/auth/logout', { method: 'POST', credentials: 'include' });
+    authenticated = false; currentUser = null; transactions = [];
+  }
+
   async function loadData() {
     loading = true; error = '';
     try {
-      const [s, t] = await Promise.all([fetch(API + '/api/summary'), fetch(API + '/api/transactions')]);
+      const [s, t] = await Promise.all([fetch(API + '/api/summary', { credentials: 'include' }), fetch(API + '/api/transactions', { credentials: 'include' })]);
       if (!s.ok || !t.ok) throw new Error('The API did not respond. Start the Go server and try again.');
       summary = await s.json(); transactions = await t.json();
     } catch (e) { error = e.message || 'Could not connect to the finance API.'; }
@@ -54,7 +85,7 @@
   }
   async function removeTransaction(id) {
     if (!confirm('Delete this transaction?')) return;
-    try { const res = await fetch(API + '/api/transactions/' + id, { method: 'DELETE' }); if (!res.ok) throw new Error('Delete failed'); await loadData(); }
+    try { const res = await fetch(API + '/api/transactions/' + id, { method: 'DELETE', credentials: 'include' }); if (!res.ok) throw new Error('Delete failed'); await loadData(); }
     catch (e) { error = e.message; }
   }
   function exportCSV() {
@@ -66,6 +97,27 @@
 
 <svelte:head><title>Ledger — Your money, in focus</title></svelte:head>
 
+<div class="auth-screen" hidden={!authChecking && authenticated}>
+  {#if authChecking}
+    <div class="auth-card"><h1>Loading your workspace…</h1></div>
+  {:else if !authenticated}
+    <form class="auth-card" on:submit|preventDefault={submitAuth}>
+      <div class="auth-brand"><span class="brand-mark"><Wallet size={21}/></span><span>ledger<span class="brand-dot">.</span></span></div>
+      <span class="eyebrow">YOUR PERSONAL FINANCE SPACE</span>
+      <h1>{authMode === 'register' ? 'Create your account' : 'Welcome back'}</h1>
+      <p class="auth-subtitle">Your financial records are private to your account.</p>
+      {#if authMode === 'register'}
+        <label class="field"><span>Full name</span><input bind:value={authForm.name} autocomplete="name" minlength="2" maxlength="100" required placeholder="Your name"/></label>
+      {/if}
+      <label class="field"><span>Email address</span><input type="email" bind:value={authForm.email} autocomplete="email" required placeholder="you@example.com"/></label>
+      <label class="field"><span>Password</span><input type="password" bind:value={authForm.password} autocomplete={authMode === 'register' ? 'new-password' : 'current-password'} minlength={authMode === 'register' ? 12 : 1} required placeholder={authMode === 'register' ? 'At least 12 characters' : 'Your password'}/></label>
+      {#if authError}<p class="form-error">{authError}</p>{/if}
+      <button class="button primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? 'Please wait…' : authMode === 'register' ? 'Create account' : 'Sign in'}</button>
+      <p class="auth-switch">{authMode === 'register' ? 'Already have an account?' : 'New to Ledger?'} <button type="button" on:click={() => { authMode = authMode === 'register' ? 'login' : 'register'; authError = ''; }}>{authMode === 'register' ? 'Sign in' : 'Create an account'}</button></p>
+    </form>
+  {/if}
+</div>
+{#if authenticated}
 <div class="app-shell">
   <aside class="sidebar">
     <a class="brand" href="/" aria-label="Ledger home"><span class="brand-mark"><Wallet size={21}/></span><span>ledger<span class="brand-dot">.</span></span></a>
@@ -81,8 +133,8 @@
     </nav>
     <div class="sidebar-bottom">
       <div class="upgrade-card"><div class="upgrade-icon">✦</div><strong>Make your money work</strong><p>Build better habits with a clear monthly plan.</p><button on:click={() => active = 'Insights'}>Explore insights <ArrowUpRight size={14}/></button></div>
-      <button class="nav-item muted"><Settings size={18}/><span>Settings</span></button>
-      <div class="profile"><div class="avatar profile-avatar">DN</div><div class="profile-copy"><strong>Dennis Nangendo</strong><small>Personal account</small></div><MoreHorizontal size={18}/></div>
+      <button class="nav-item muted" on:click={logout}><Settings size={18}/><span>Sign out</span></button>
+      <div class="profile"><div class="avatar profile-avatar">DN</div><div class="profile-copy"><strong>{currentUser?.name || "Your account"}</strong><small>{currentUser?.email || "Personal account"}</small></div><MoreHorizontal size={18}/></div>
     </div>
   </aside>
 
