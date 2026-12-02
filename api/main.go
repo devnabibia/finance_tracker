@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +39,7 @@ type Server struct{ db *sql.DB }
 
 func main() {
 	path := env("DATABASE_PATH", "./data/finance.db")
-	if err := os.MkdirAll("./data", 0755); err != nil { log.Fatal(err) }
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil { log.Fatal(err) }
 	db, err := sql.Open("sqlite", path)
 	if err != nil { log.Fatal(err) }
 	defer db.Close()
@@ -121,6 +122,7 @@ func (s *Server) transactions(w http.ResponseWriter,r *http.Request) {
 		defer rows.Close()
 		items:=[]Transaction{}
 		for rows.Next(){ var t Transaction; var created string; if err:=rows.Scan(&t.ID,&t.Description,&t.Category,&t.Kind,&t.Amount,&t.Date,&created);err!=nil{jsonResponse(w,500,map[string]string{"error":"Could not read transactions"});return}; t.CreatedAt,_=time.Parse("2006-01-02 15:04:05",created); items=append(items,t) }
+		if err:=rows.Err();err!=nil{jsonResponse(w,500,map[string]string{"error":"Could not read transactions"});return}
 		jsonResponse(w,200,items)
 	case http.MethodPost:
 		var t Transaction
@@ -130,7 +132,7 @@ func (s *Server) transactions(w http.ResponseWriter,r *http.Request) {
 		if err:=decoder.Decode(&struct{}{});err != io.EOF { jsonResponse(w,400,map[string]string{"error":"Request must contain a single JSON object"}); return }
 		t.Description=strings.TrimSpace(t.Description); t.Category=strings.TrimSpace(t.Category)
 		if t.Description==""||len(t.Description)>200||t.Category==""||len(t.Category)>80||t.Amount<=0|| (t.Kind!="income"&&t.Kind!="expense"){jsonResponse(w,400,map[string]string{"error":"Description, category, positive amount and valid type are required"});return}
-		if _,err:=time.Parse("2006-01-02",t.Date);err!=nil{jsonResponse(w,400,map[string]string{"error":"Date must use YYYY-MM-DD"});return}
+		parsedDate,dateErr:=time.Parse("2006-01-02",t.Date);if dateErr!=nil||parsedDate.Format("2006-01-02")!=t.Date{jsonResponse(w,400,map[string]string{"error":"Date must be a valid date in YYYY-MM-DD format"});return}
 		res,err:=s.db.Exec("INSERT INTO transactions(description,category,kind,amount,date) VALUES(?,?,?,?,?)",t.Description,t.Category,t.Kind,t.Amount,t.Date)
 		if err!=nil{jsonResponse(w,500,map[string]string{"error":"Could not save transaction"});return}
 		t.ID,err=res.LastInsertId(); if err != nil { jsonResponse(w,500,map[string]string{"error":"Could not identify saved transaction"}); return }; t.CreatedAt=time.Now().UTC(); jsonResponse(w,201,t)
@@ -154,4 +156,3 @@ func parseLimit(raw string) (int, error) { if raw == "" { return 100, nil }; n, 
 func parseOffset(raw string) (int, error) { if raw == "" { return 0, nil }; n, err := strconv.Atoi(raw); if err != nil || n < 0 { return 0, errors.New("invalid offset") }; return n, nil }
 func env(key,fallback string)string{if v:=os.Getenv(key);v!=""{return v};return fallback}
 func cors(next http.Handler)http.Handler{return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){origin:=r.Header.Get("Origin");allowed:=env("FRONTEND_ORIGIN","http://localhost:5173");w.Header().Add("Vary","Origin");if origin!="" && origin==allowed { w.Header().Set("Access-Control-Allow-Origin",allowed) };if r.Method==http.MethodOptions { if origin!="" && origin!=allowed { http.Error(w,"Origin not allowed",http.StatusForbidden); return };w.Header().Set("Access-Control-Allow-Headers","Content-Type");w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS");w.WriteHeader(http.StatusNoContent);return };next.ServeHTTP(w,r)})}
-var _ = errors.New
