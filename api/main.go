@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"html"
+	"math/big"
 	"io"
 	"log"
 	"net/http"
@@ -69,6 +73,8 @@ func main() {
 	mux.HandleFunc("/api/health", s.health)
 	mux.HandleFunc("/api/auth/register", s.register)
 	mux.HandleFunc("/api/auth/login", s.login)
+	mux.HandleFunc("/api/auth/forgot-password", s.forgotPassword)
+	mux.HandleFunc("/api/auth/reset-password", s.resetPassword)
 	mux.HandleFunc("/api/auth/logout", s.logout)
 	mux.Handle("/api/auth/me", s.requireAuth(http.HandlerFunc(s.me)))
 	mux.Handle("/api/summary", s.requireAuth(http.HandlerFunc(s.summary)))
@@ -98,6 +104,16 @@ func migrate(db *sql.DB) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS sessions_user_id_idx ON sessions(user_id)`,
+		`CREATE TABLE IF NOT EXISTS password_resets (
+			id BIGSERIAL PRIMARY KEY,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			code_hash CHAR(64) NOT NULL,
+			expires_at TIMESTAMPTZ NOT NULL,
+			attempts INTEGER NOT NULL DEFAULT 0,
+			used_at TIMESTAMPTZ,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS password_resets_user_created_idx ON password_resets(user_id,created_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS transactions (
 			id BIGSERIAL PRIMARY KEY,
 			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -147,6 +163,114 @@ func (s *Server) login(w http.ResponseWriter,r *http.Request) {
 	if err!=nil||bcrypt.CompareHashAndPassword([]byte(hash),[]byte(input.Password))!=nil { writeJSON(w,401,map[string]string{"error":"Email or password is incorrect"}); return }
 	if err:=s.createSession(w,r,user.ID); err!=nil { writeJSON(w,500,map[string]string{"error":"Could not start session"}); return }
 	writeJSON(w,200,user)
+}
+
+
+const resetMessage = "If an account exists for that email, a reset code has been sent."
+
+func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost { w.Header().Set("Allow", "POST"); writeJSON(w, 405, map[string]string{"error":"Method not allowed"}); return }
+	var input struct { Email string `json:"email"` }
+	if err := decodeJSON(w, r, &input); err != nil { writeJSON(w, 400, map[string]string{"error":"Invalid request body"}); return }
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	if !validEmail(email) { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
+	secret := os.Getenv("RESET_CODE_SECRET")
+	apiKey, from := os.Getenv("RESEND_API_KEY"), os.Getenv("EMAIL_FROM")
+	if secret == "" || apiKey == "" || from == "" { writeJSON(w, 503, map[string]string{"error":"Password reset email is not configured yet. Please contact support."}); return }
+	var userID int64
+	err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", email).Scan(&userID)
+	if err != nil { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
+	var recent bool
+	_ = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM password_resets WHERE user_id=$1 AND created_at > NOW() - INTERVAL '60 seconds')", userID).Scan(&recent)
+	if recent { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not generate reset code"}); return }
+	code := fmt.Sprintf("%06d", n.Int64())
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not start password reset"}); return }
+	if _, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID); err == nil {
+		_, err = tx.ExecContext(r.Context(), "INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes')", userID, resetCodeHash(secret,userID,code))
+	}
+	if err != nil { _ = tx.Rollback(); writeJSON(w, 500, map[string]string{"error":"Could not create reset code"}); return }
+	if err = tx.Commit(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not create reset code"}); return }
+	if err = s.sendResetEmail(r, apiKey, from, email, code); err != nil {
+		_, _ = s.db.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID)
+		log.Printf("password reset email delivery failed")
+		writeJSON(w, 502, map[string]string{"error":"We could not send the reset email. Please try again shortly."})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"message":resetMessage})
+}
+
+func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost { w.Header().Set("Allow", "POST"); writeJSON(w, 405, map[string]string{"error":"Method not allowed"}); return }
+	var input struct { Email string `json:"email"`; Code string `json:"code"`; Password string `json:"password"` }
+	if err := decodeJSON(w, r, &input); err != nil { writeJSON(w, 400, map[string]string{"error":"Invalid request body"}); return }
+	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
+	if !validEmail(input.Email) || len(input.Code) != 6 || !digitsOnly(input.Code) || len(input.Password) < 12 || len(input.Password) > 72 {
+		writeJSON(w, 400, map[string]string{"error":"Enter your email, six-digit code, and a new password of 12–72 bytes."}); return
+	}
+	secret := os.Getenv("RESET_CODE_SECRET")
+	if secret == "" { writeJSON(w, 503, map[string]string{"error":"Password reset is not configured yet."}); return }
+	var userID int64
+	err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", input.Email).Scan(&userID)
+	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+	var resetID int64
+	var storedHash string
+	err = s.db.QueryRowContext(r.Context(), `SELECT id,code_hash FROM password_resets WHERE user_id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 ORDER BY created_at DESC LIMIT 1`, userID).Scan(&resetID,&storedHash)
+	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+	expected := resetCodeHash(secret,userID,input.Code)
+	if !hmac.Equal([]byte(storedHash),[]byte(expected)) {
+		_, _ = s.db.ExecContext(r.Context(), "UPDATE password_resets SET attempts=attempts+1 WHERE id=$1", resetID)
+		writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
+	res, err := tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5", resetID)
+	if err == nil { var count int64; count,err=res.RowsAffected(); if err==nil && count==0 { err=errors.New("reset code already used") } }
+	if err == nil { _,err=tx.ExecContext(r.Context(), "UPDATE users SET password_hash=$1 WHERE id=$2", string(passwordHash), userID) }
+	if err == nil { _,err=tx.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1", userID) }
+	if err == nil { _,err=tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID) }
+	if err != nil { _=tx.Rollback(); writeJSON(w,400,map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+	if err=tx.Commit(); err != nil { writeJSON(w,500,map[string]string{"error":"Could not update password"}); return }
+	clearSessionCookie(w)
+	writeJSON(w,200,map[string]string{"message":"Your password has been reset. Please sign in with your new password."})
+}
+
+func resetCodeHash(secret string, userID int64, code string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(strconv.FormatInt(userID,10) + ":" + code))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func digitsOnly(value string) bool {
+	if len(value)==0 { return false }
+	for _, r := range value { if r<'0' || r>'9' { return false } }
+	return true
+}
+
+func (s *Server) sendResetEmail(r *http.Request, apiKey, from, to, code string) error {
+	payload := map[string]any{
+		"from": from,
+		"to": []string{to},
+		"subject": "Your Ledger password reset code",
+		"html": "<div style=\"font-family:Arial,sans-serif;max-width:520px;margin:auto;color:#17211b\"><h2>Reset your Ledger password</h2><p>Use this six-digit code to reset your password:</p><p style=\"font-size:32px;font-weight:700;letter-spacing:8px\">"+html.EscapeString(code)+"</p><p>This code expires in 10 minutes and can only be used once. If you did not request this, you can ignore this email.</p></div>",
+	}
+	body, err := json.Marshal(payload)
+	if err != nil { return err }
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.resend.com/emails", strings.NewReader(string(body)))
+	if err != nil { return err }
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil { return err }
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 { return fmt.Errorf("email provider returned status %d", resp.StatusCode) }
+	return nil
 }
 
 func (s *Server) logout(w http.ResponseWriter,r *http.Request) {
