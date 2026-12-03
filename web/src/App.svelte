@@ -9,6 +9,9 @@
   let authMode = 'login';
   let authBusy = false;
   let authError = '';
+  let authNotice = '';
+  let resetCode = '';
+  let resetPassword = '';
   let authForm = { name: '', email: '', password: '' };
   let currentUser = null;
   let currentTime = new Date();
@@ -56,6 +59,29 @@
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Authentication failed');
       currentUser = body; authenticated = true; authForm = { name: '', email: '', password: '' }; await loadData();
+    } catch (e) { authError = e.message || 'Could not connect to the server.'; }
+    finally { authBusy = false; }
+  }
+
+  async function requestPasswordReset() {
+    authBusy = true; authError = ''; authNotice = '';
+    try {
+      const response = await fetch(API + '/api/auth/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: authForm.email }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Could not request a reset code.');
+      authNotice = body.message || 'If an account exists for that email, a reset code has been sent.';
+      authMode = 'reset';
+    } catch (e) { authError = e.message || 'Could not connect to the server.'; }
+    finally { authBusy = false; }
+  }
+  async function completePasswordReset() {
+    authBusy = true; authError = ''; authNotice = '';
+    try {
+      const response = await fetch(API + '/api/auth/reset-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: authForm.email, code: resetCode, password: resetPassword }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Could not reset password.');
+      authMode = 'login'; authForm.password = ''; resetCode = ''; resetPassword = '';
+      authNotice = body.message || 'Password reset. Please sign in.';
     } catch (e) { authError = e.message || 'Could not connect to the server.'; }
     finally { authBusy = false; }
   }
@@ -112,16 +138,31 @@
     <form class="auth-card" on:submit|preventDefault={submitAuth}>
       <div class="auth-brand"><span class="brand-mark"><Wallet size={21}/></span><span>ledger<span class="brand-dot">.</span></span></div>
       <span class="eyebrow">YOUR PERSONAL FINANCE SPACE</span>
-      <h1>{authMode === 'register' ? 'Create your account' : 'Welcome back'}</h1>
-      <p class="auth-subtitle">Your financial records are private to your account.</p>
+      <h1>{authMode === 'register' ? 'Create your account' : authMode === 'forgot' ? 'Forgot your password?' : authMode === 'reset' ? 'Enter your reset code' : 'Welcome back'}</h1>
+      <p class="auth-subtitle">{authMode === 'reset' ? 'Enter the six-digit code sent to your email and choose a new password.' : authMode === 'forgot' ? 'We’ll email you a six-digit code to reset your password.' : 'Your financial records are private to your account.'}</p>
       {#if authMode === 'register'}
         <label class="field"><span>Full name</span><input bind:value={authForm.name} autocomplete="name" minlength="2" maxlength="100" required placeholder="Your name"/></label>
       {/if}
-      <label class="field"><span>Email address</span><input type="email" bind:value={authForm.email} autocomplete="email" required placeholder="you@example.com"/></label>
-      <label class="field"><span>Password</span><input type="password" bind:value={authForm.password} autocomplete={authMode === 'register' ? 'new-password' : 'current-password'} minlength={authMode === 'register' ? 12 : 1} required placeholder={authMode === 'register' ? 'At least 12 characters' : 'Your password'}/></label>
+      <label class="field"><span>Email address</span><input type="email" bind:value={authForm.email} autocomplete="email" required placeholder="you@example.com" disabled={authMode === 'reset'}/></label>
+      {#if authMode === 'login' || authMode === 'register'}
+        <label class="field"><span>Password</span><input type="password" bind:value={authForm.password} autocomplete={authMode === 'register' ? 'new-password' : 'current-password'} minlength={authMode === 'register' ? 12 : 1} required placeholder={authMode === 'register' ? 'At least 12 characters' : 'Your password'}/></label>
+      {:else if authMode === 'reset'}
+        <label class="field"><span>Six-digit code</span><input bind:value={resetCode} inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="000000"/></label>
+        <label class="field"><span>New password</span><input type="password" bind:value={resetPassword} autocomplete="new-password" minlength="12" maxlength="72" required placeholder="At least 12 characters"/></label>
+      {/if}
+      {#if authNotice}<p class="auth-subtitle" role="status">{authNotice}</p>{/if}
       {#if authError}<p class="form-error">{authError}</p>{/if}
-      <button class="button primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? 'Please wait…' : authMode === 'register' ? 'Create account' : 'Sign in'}</button>
-      <p class="auth-switch">{authMode === 'register' ? 'Already have an account?' : 'New to Ledger?'} <button type="button" on:click={() => { authMode = authMode === 'register' ? 'login' : 'register'; authError = ''; }}>{authMode === 'register' ? 'Sign in' : 'Create an account'}</button></p>
+      {#if authMode === 'forgot'}
+        <button class="button primary auth-submit" type="button" disabled={authBusy} on:click={requestPasswordReset}>{authBusy ? 'Sending…' : 'Send six-digit code'}</button>
+      {:else if authMode === 'reset'}
+        <button class="button primary auth-submit" type="button" disabled={authBusy} on:click={completePasswordReset}>{authBusy ? 'Resetting…' : 'Reset password'}</button>
+      {:else}
+        <button class="button primary auth-submit" type="submit" disabled={authBusy}>{authBusy ? 'Please wait…' : authMode === 'register' ? 'Create account' : 'Sign in'}</button>
+      {/if}
+      {#if authMode === 'login'}
+        <p class="auth-switch"><button type="button" on:click={() => { authMode = 'forgot'; authError = ''; authNotice = ''; }}>Forgot password?</button></p>
+      {/if}
+      <p class="auth-switch">{authMode === 'register' ? 'Already have an account?' : authMode === 'login' ? 'New to Ledger?' : 'Remembered your password?'} <button type="button" on:click={() => { authMode = authMode === 'register' || authMode === 'forgot' || authMode === 'reset' ? 'login' : 'register'; authError = ''; authNotice = ''; }}>{authMode === 'register' || authMode === 'forgot' || authMode === 'reset' ? 'Sign in' : 'Create an account'}</button></p>
     </form>
   {/if}
 </div>
