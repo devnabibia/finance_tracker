@@ -7,6 +7,7 @@ Ledger is a personal finance tracker with a Svelte frontend and Go API. The mult
 ## Features
 
 - Individual account registration and sign-in
+- Password recovery with a six-digit email code (10-minute expiry, single use)
 - Secure password hashing with bcrypt
 - HttpOnly session cookies; raw session tokens are never stored in the database
 - Per-user transaction listing, creation, deletion and summary calculations
@@ -60,6 +61,9 @@ Configure these values on the API service:
 - `DATABASE_URL`: Render PostgreSQL **internal** connection string (keep it secret; never commit it)
 - `FRONTEND_ORIGIN`: exact deployed Vercel origin, including `https://`
 - `COOKIE_SECURE`: `true` (or leave unset)
+- `RESEND_API_KEY`: Resend API key for sending password-reset emails (keep secret)
+- `EMAIL_FROM`: sender address verified in Resend, e.g. `Ledger <no-reply@your-verified-domain>`
+- `RESET_CODE_SECRET`: server-side random secret used to HMAC reset codes (keep secret; use at least 32 random bytes)
 
 Configure this value in the Vercel frontend project:
 
@@ -74,12 +78,16 @@ Redeploy the frontend after changing `VITE_API_URL`.
 - Transaction reads, updates and deletes always include the authenticated user's ID.
 - The API does not seed shared sample transactions.
 - Use HTTPS in production. Configure a managed PostgreSQL backup/retention plan before storing important financial records.
-- Add rate limiting, email verification, password reset and CSRF protections before treating the service as a mature financial product.
+- Reset codes are stored as HMAC hashes, expire after 10 minutes, allow at most five attempts, and are invalidated after use. New requests are throttled to one per minute per account.
+- Password resets revoke all active sessions, requiring the user to sign in again.
+- Add broader IP-based rate limiting and CSRF protections before treating the service as a mature financial product.
 
 ## API routes
 
 - `POST /api/auth/register`
 - `POST /api/auth/login`
+- `POST /api/auth/forgot-password`
+- `POST /api/auth/reset-password`
 - `POST /api/auth/logout`
 - `GET /api/auth/me`
 - `GET /api/health`
