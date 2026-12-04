@@ -132,3 +132,7 @@ The net worth endpoint combines the ledger's cumulative income-minus-expense pos
 
 ### Financial health and forecast
 The financial health indicator is an educational budgeting snapshot, not a credit score or a professional assessment. It weighs the current month's savings rate, category-budget adherence and outstanding debt relative to annualized current-month income. The monthly spending forecast extrapolates the average daily spend recorded so far; irregular expenses can make the projection inaccurate. If no income has been recorded, the savings component uses a neutral baseline rather than treating missing data as a zero savings rate.
+
+
+### Multi-currency transactions
+Transactions can be recorded in KES, USD, EUR or GBP. KES remains the dashboard reporting currency. For non-KES entries, enter the exchange rate used at the time of the transaction (one unit of the selected currency to KES); the rate is stored with the transaction so historical totals do not change when exchange rates move. Existing records and imported M-Pesa activity default to KES at 1:1. This release uses manually supplied rates and does not fetch live FX rates.
