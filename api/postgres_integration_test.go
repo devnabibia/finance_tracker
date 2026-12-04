@@ -157,3 +157,69 @@ func TestPostgresPasswordResetIsSingleUse(t *testing.T) {
 	replay := call()
 	if replay.Code != http.StatusBadRequest { t.Fatalf("replayed reset code status=%d, want %d", replay.Code, http.StatusBadRequest) }
 }
+
+
+// TestPostgresConcurrentPasswordResetReplay ensures concurrent requests cannot
+// consume the same reset code more than once.
+func TestPostgresConcurrentPasswordResetReplay(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" { t.Skip("TEST_DATABASE_URL is not configured") }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	db.SetMaxOpenConns(10)
+	if err := db.PingContext(ctx); err != nil { t.Fatal(err) }
+	if err := migrate(db); err != nil { t.Fatal(err) }
+	if err := migrateFinance20(db); err != nil { t.Fatal(err) }
+
+	email := fmt.Sprintf("reset-race-%d@example.test", time.Now().UnixNano())
+	var userID int64
+	if err := db.QueryRowContext(ctx, "INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING id",
+		"Reset Race", email, "old-hash").Scan(&userID); err != nil { t.Fatal(err) }
+	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=$1", userID)
+
+	const secret = "integration-reset-secret"
+	const code = "735192"
+	t.Setenv("RESET_CODE_SECRET", secret)
+	if _, err := db.ExecContext(ctx, "INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes')",
+		userID, resetCodeHash(secret, userID, code)); err != nil { t.Fatal(err) }
+
+	server := &Server{db: db}
+	const attempts = 8
+	start := make(chan struct{})
+	statuses := make(chan int, attempts)
+	for i := 0; i < attempts; i++ {
+		go func() {
+			<-start
+			body := fmt.Sprintf(`{"email":%q,"code":%q,"password":"new-secure-password"}`, email, code)
+			req := httptest.NewRequest(http.MethodPost, "/api/auth/reset-password", strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			server.resetPassword(rec, req)
+			statuses <- rec.Code
+		}()
+	}
+	close(start)
+
+	successes, rejected := 0, 0
+	for i := 0; i < attempts; i++ {
+		select {
+		case status := <-statuses:
+			switch status {
+			case http.StatusOK:
+				successes++
+			case http.StatusBadRequest:
+				rejected++
+			default:
+				t.Fatalf("unexpected concurrent reset status: %d", status)
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for concurrent password reset requests")
+		}
+	}
+	if successes != 1 || rejected != attempts-1 {
+		t.Fatalf("expected exactly one successful reset and %d rejections; got successes=%d rejected=%d",
+			attempts-1, successes, rejected)
+	}
+}
