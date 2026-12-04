@@ -4,7 +4,8 @@
   import Goals from './Goals.svelte';
   import Recurring from './Recurring.svelte';
   import MpesaImport from './MpesaImport.svelte';
-  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown, Target, Repeat2, FileSpreadsheet } from 'lucide-svelte';
+  import NetWorth from './NetWorth.svelte';
+  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown, Target, Repeat2, FileSpreadsheet, Landmark } from 'lucide-svelte';
 
   const API = import.meta.env.VITE_API_URL || '';
   let active = 'Overview';
@@ -34,7 +35,8 @@
     { label: 'Insights', icon: ChartNoAxesCombined },
     { label: 'Goals & debt', icon: Target },
     { label: 'Recurring', icon: Repeat2 },
-    { label: 'M-Pesa import', icon: FileSpreadsheet }
+    { label: 'M-Pesa import', icon: FileSpreadsheet },
+    { label: 'Net worth', icon: Landmark }
   ];
   const categories = ['Food & dining','Housing','Transport','Shopping','Health','Salary','Freelance','Bills','Other'];
   $: filtered = transactions.filter(t => (t.description + ' ' + t.category).toLowerCase().includes(query.toLowerCase()));
@@ -225,6 +227,8 @@
         <Recurring />
       {:else if active === 'M-Pesa import'}
         <MpesaImport />
+      {:else if active === 'Net worth'}
+        <NetWorth />
       {:else}
       <div class="page-heading">
         <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>{greeting}, {firstName} <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
