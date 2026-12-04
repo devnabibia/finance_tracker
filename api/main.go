@@ -99,8 +99,10 @@ func main() {
 	if err := db.PingContext(ctx); err != nil { log.Fatal("database connection failed: ", err) }
 	if err := migrate(db); err != nil { log.Fatal("database migration failed: ", err) }
 	if err := migrateFinance20(db); err != nil { log.Fatal("Finance Tracker 2.0 migration failed: ", err) }
+	if err := migrateRecurring(db); err != nil { log.Fatal("recurring schedule migration failed: ", err) }
 
 	s := &Server{db: db}
+	go s.recurringScheduler()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.health)
 	mux.HandleFunc("/api/auth/register", s.register)
@@ -117,6 +119,8 @@ func main() {
 	mux.Handle("/api/goals/", s.requireAuth(http.HandlerFunc(s.goalByID)))
 	mux.Handle("/api/debts", s.requireAuth(http.HandlerFunc(s.debts)))
 	mux.Handle("/api/debts/", s.requireAuth(http.HandlerFunc(s.debtByID)))
+	mux.Handle("/api/recurring", s.requireAuth(http.HandlerFunc(s.recurring)))
+	mux.Handle("/api/recurring/", s.requireAuth(http.HandlerFunc(s.recurringByID)))
 	mux.Handle("/api/transactions", s.requireAuth(http.HandlerFunc(s.transactions)))
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
