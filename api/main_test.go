@@ -53,3 +53,30 @@ func TestAdvanceRecurringDate(t *testing.T) {
 		})
 	}
 }
+
+func TestParseStatementAmount(t *testing.T) {
+	cases := []struct { input string; want float64; ok bool }{
+		{"1,250.50",1250.50,true},{"KSh 450.00",450,true},{"",0,true},{"-",0,true},{"-10",0,false},{"not-money",0,false},
+	}
+	for _,tc:=range cases {
+		got,ok:=parseStatementAmount(tc.input)
+		if ok!=tc.ok || got!=tc.want { t.Errorf("parseStatementAmount(%q)=(%v,%v), want (%v,%v)",tc.input,got,ok,tc.want,tc.ok) }
+	}
+}
+
+func TestParseMPesaDate(t *testing.T) {
+	for _,input:=range []string{"04/12/2026 13:45:00","2026-12-04 13:45:00","04-12-2026 13:45:00"} {
+		if _,ok:=parseMPesaDate(input);!ok { t.Errorf("parseMPesaDate(%q) should parse",input) }
+	}
+	if _,ok:=parseMPesaDate("not-a-date");ok { t.Fatal("invalid date should not parse") }
+}
+
+func TestNormalizeCSVHeader(t *testing.T) {
+	if got:=normalizeCSVHeader("Receipt No.");got!="receiptno" { t.Fatalf("got %q",got) }
+	if got:=normalizeCSVHeader("Paid In (Ksh)");got!="paidinksh" { t.Fatalf("got %q",got) }
+}
+
+func TestCategorizeMPesa(t *testing.T) {
+	if got:=categorizeMPesa("Monthly salary","income");got!="Salary" { t.Fatalf("got %q",got) }
+	if got:=categorizeMPesa("Fuel purchase","expense");got!="Transport" { t.Fatalf("got %q",got) }
+}
