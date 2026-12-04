@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -120,4 +119,3 @@ func (s *Server) billByID(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var _ = errors.Is
