@@ -28,8 +28,20 @@ type Debt struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+func supportedCurrency(currency string) bool {
+	switch currency {
+	case "KES", "USD", "EUR", "GBP":
+		return true
+	default:
+		return false
+	}
+}
+
 func migrateFinance20(db *sql.DB) error {
 	statements := []string{
+		`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS currency CHAR(3) NOT NULL DEFAULT 'KES'`,
+		`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS exchange_rate_to_kes NUMERIC(14,6) NOT NULL DEFAULT 1 CHECK(exchange_rate_to_kes > 0)`,
+		`CREATE INDEX IF NOT EXISTS transactions_user_currency_date_idx ON transactions(user_id,currency,date DESC)`,
 		`CREATE TABLE IF NOT EXISTS savings_goals (
 			id BIGSERIAL PRIMARY KEY,
 			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
