@@ -28,7 +28,7 @@
   let query = '';
   let showModal = false;
   let saving = false;
-  let form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: localDateInput() };
+  let form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', currency: 'KES', exchangeRateToKes: '1', date: localDateInput() };
 
   const nav = [
     { label: 'Overview', icon: LayoutDashboard },
@@ -130,7 +130,7 @@
       const response = await fetch(API + '/api/transactions', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, amount: Number(form.amount) }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Could not save transaction');
-      showModal = false; form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: localDateInput() };
+      showModal = false; form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', currency: 'KES', exchangeRateToKes: '1', date: localDateInput() };
       await loadData();
     } catch (e) { error = e.message; }
     finally { saving = false; }
@@ -141,7 +141,7 @@
     catch (e) { error = e.message; }
   }
   function exportCSV() {
-    const rows = [['Date','Description','Category','Type','Amount'], ...filtered.map(t => [t.date,t.description,t.category,t.kind,t.amount])];
+    const rows = [['Date','Description','Category','Type','Amount','Currency','Rate to KES','KES equivalent'], ...filtered.map(t => [t.date,t.description,t.category,t.kind,t.amount,t.currency || 'KES',t.exchangeRateToKes || 1,t.amountKes ?? t.amount])];
     const csv = rows.map(row => row.map(v => '"' + String(v).replaceAll('"','""') + '"').join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const link = document.createElement('a');
@@ -264,7 +264,8 @@
             {:else if transactions.length === 0}<div class="empty-state">No transactions yet. Add your first one.</div>
             {:else}
               {#each transactions.slice(0,5) as t}
-                <div class="transaction-row"><div class="transaction-symbol" class:income-symbol={t.kind==='income'}>{#if t.kind==='income'}<ArrowDownRight size={17}/>{:else}<ArrowUpRight size={17}/>{/if}</div><div class="transaction-info"><strong>{t.description}</strong><span>{t.category} · {dateLabel(t.date)}</span></div><div class="transaction-amount" class:positive-amount={t.kind==='income'}>{t.kind==='income'?'+':'−'}{money(t.amount)}</div></div>
+                <div class="transaction-row"><div class="transaction-symbol" class:income-symbol={t.kind==='income'}>{#if t.kind==='income'}<ArrowDownRight size={17}/>{:else}<ArrowUpRight size={17}/>{/if}</div><div class="transaction-info"><strong>{t.description}</strong><span>{t.category} · {dateLabel(t.date)}</span></div><div class="transaction-amount" class:positive-amount={t.kind==='income'}>{t.kind==='income'?'+':'−'}{money(t.amountKes ?? t.amount)}
+              {#if t.currency && t.currency !== 'KES'}<small class="muted">{new Intl.NumberFormat('en-KE',{style:'currency',currency:t.currency,maximumFractionDigits:2}).format(t.amount)} · rate {t.exchangeRateToKes} KES</small>{/if}</div></div>
               {/each}
             {/if}
           </div>
@@ -293,7 +294,11 @@
       <div class="modal-heading"><div><span class="eyebrow">NEW ENTRY</span><h2>Add transaction</h2></div><button type="button" class="icon-button" aria-label="Close" on:click={() => showModal = false}><X size={19}/></button></div>
       <div class="kind-toggle"><button type="button" class:chosen={form.kind==='expense'} on:click={() => form.kind='expense'}>Expense</button><button type="button" class:chosen={form.kind==='income'} on:click={() => form.kind='income'}>Income</button></div>
       <label class="field"><span>Description</span><input bind:value={form.description} placeholder="e.g. Weekly groceries" required maxlength="120"/></label>
-      <label class="field"><span>Amount (KES)</span><input type="number" min="1" step="0.01" bind:value={form.amount} placeholder="0.00" required/></label>
+      <label class="field"><span>Amount</span><input type="number" min="0.01" step="0.01" bind:value={form.amount} placeholder="0.00" required/></label>
+      <label class="field"><span>Currency</span><select bind:value={form.currency} on:change={() => form.exchangeRateToKes = form.currency === 'KES' ? '1' : ''}><option value="KES">KES — Kenyan shilling</option><option value="USD">USD — US dollar</option><option value="EUR">EUR — Euro</option><option value="GBP">GBP — Pound sterling</option></select></label>
+      {#if form.currency !== 'KES'}
+        <label class="field"><span>Exchange rate (1 {form.currency} to KES)</span><input type="number" min="0.000001" step="0.000001" bind:value={form.exchangeRateToKes} placeholder="Enter current rate" required/><small>Enter the rate used for this transaction. Dashboard totals are converted to KES.</small></label>
+      {/if}
       <label class="field"><span>Category</span><select bind:value={form.category}>{#each categories as category}<option>{category}</option>{/each}</select></label>
       <label class="field"><span>Date</span><input type="date" bind:value={form.date} required/></label>
       {#if error}<p class="form-error">{error}</p>{/if}
