@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -108,7 +109,7 @@ func authRateLimit(db *sql.DB, next http.Handler) http.Handler {
 			if retry < 1 {
 				retry = 1
 			}
-			w.Header().Set("Retry-After", strconvItoa(retry))
+			w.Header().Set("Retry-After", strconv.Itoa(retry))
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{
 				"error": "Too many authentication attempts. Please wait before trying again.",
 			})
@@ -127,6 +128,3 @@ func clientAddress(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-func strconvItoa(value int) string {
-	return fmt.Sprintf("%d", value)
-}
