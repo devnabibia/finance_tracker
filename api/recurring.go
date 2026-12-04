@@ -125,8 +125,9 @@ func (s *Server) processRecurringSchedule(ctx context.Context, id int64) error {
 	var nextDue time.Time
 	var active bool
 	err=tx.QueryRowContext(ctx,`SELECT user_id,description,category,kind,amount,frequency,next_due,active FROM recurring_schedules WHERE id=$1 FOR UPDATE`,id).Scan(&userID,&description,&category,&kind,&amount,&frequency,&nextDue,&active)
-	if errors.Is(err,sql.ErrNoRows) || !active { return nil }
+	if errors.Is(err,sql.ErrNoRows) { return nil }
 	if err!=nil { return err }
+	if !active { return nil }
 	var today time.Time
 	if err=tx.QueryRowContext(ctx,"SELECT CURRENT_DATE").Scan(&today);err!=nil { return err }
 	processed:=0
