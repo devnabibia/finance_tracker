@@ -81,3 +81,8 @@ func TestCategorizeMPesa(t *testing.T) {
 	if got:=categorizeMPesa("Monthly salary","income");got!="Salary" { t.Fatalf("got %q",got) }
 	if got:=categorizeMPesa("Fuel purchase","expense");got!="Transport" { t.Fatalf("got %q",got) }
 }
+
+func TestClampHealth(t *testing.T) {
+	cases:=[]struct{input,want float64}{{-10,0},{0,0},{55,55},{100,100},{140,100}}
+	for _,tc:=range cases { if got:=clampHealth(tc.input);got!=tc.want { t.Errorf("clampHealth(%v)=%v, want %v",tc.input,got,tc.want) } }
+}
