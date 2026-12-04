@@ -51,6 +51,37 @@ type Summary struct {
 	MonthlySpend float64 `json:"monthlySpend"`
 }
 
+type Budget struct {
+	ID int64 `json:"id"`
+	Category string `json:"category"`
+	Month string `json:"month"`
+	Limit float64 `json:"limit"`
+	Spent float64 `json:"spent"`
+	Remaining float64 `json:"remaining"`
+	Percent float64 `json:"percent"`
+}
+
+type CategorySpend struct {
+	Category string `json:"category"`
+	Amount float64 `json:"amount"`
+	Share float64 `json:"share"`
+}
+
+type MonthTrend struct {
+	Month string `json:"month"`
+	Income float64 `json:"income"`
+	Expenses float64 `json:"expenses"`
+}
+
+type Insights struct {
+	Month string `json:"month"`
+	Income float64 `json:"income"`
+	Expenses float64 `json:"expenses"`
+	Net float64 `json:"net"`
+	ByCategory []CategorySpend `json:"byCategory"`
+	MonthlyTrend []MonthTrend `json:"monthlyTrend"`
+}
+
 type contextKey string
 const userContextKey contextKey = "user"
 
@@ -78,6 +109,9 @@ func main() {
 	mux.HandleFunc("/api/auth/logout", s.logout)
 	mux.Handle("/api/auth/me", s.requireAuth(http.HandlerFunc(s.me)))
 	mux.Handle("/api/summary", s.requireAuth(http.HandlerFunc(s.summary)))
+	mux.Handle("/api/insights", s.requireAuth(http.HandlerFunc(s.insights)))
+	mux.Handle("/api/budgets", s.requireAuth(http.HandlerFunc(s.budgets)))
+	mux.Handle("/api/budgets/", s.requireAuth(http.HandlerFunc(s.budgetByID)))
 	mux.Handle("/api/transactions", s.requireAuth(http.HandlerFunc(s.transactions)))
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
@@ -125,6 +159,17 @@ func migrate(db *sql.DB) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS transactions_user_date_idx ON transactions(user_id,date DESC,id DESC)`,
+		`CREATE TABLE IF NOT EXISTS budgets (
+			id BIGSERIAL PRIMARY KEY,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			category VARCHAR(80) NOT NULL,
+			month DATE NOT NULL,
+			amount NUMERIC(14,2) NOT NULL CHECK(amount > 0),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE(user_id, category, month)
+		)`,
+		`CREATE INDEX IF NOT EXISTS budgets_user_month_idx ON budgets(user_id,month)`,
 	}
 	for _, stmt := range statements { if _, err := db.Exec(stmt); err != nil { return err } }
 	return nil
@@ -320,6 +365,110 @@ func (s *Server) summary(w http.ResponseWriter,r *http.Request) {
 	if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not calculate summary"}); return }
 	if out.Income>0 { out.SavingsRate=(out.Income-out.Expenses)/out.Income*100 }
 	writeJSON(w,200,out)
+}
+
+
+func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet { w.Header().Set("Allow", "GET"); writeJSON(w, 405, map[string]string{"error":"Method not allowed"}); return }
+	month := r.URL.Query().Get("month")
+	if month == "" { month = time.Now().Format("2006-01") }
+	start, err := time.Parse("2006-01", month)
+	if err != nil || start.Format("2006-01") != month { writeJSON(w, 400, map[string]string{"error":"month must use YYYY-MM format"}); return }
+	end := start.AddDate(0, 1, 0)
+	user := currentUser(r)
+	out := Insights{Month: month, ByCategory: []CategorySpend{}, MonthlyTrend: []MonthTrend{}}
+	err = s.db.QueryRowContext(r.Context(), `SELECT
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0)
+		FROM transactions WHERE user_id=$1 AND date >= $2 AND date < $3`, user.ID, start, end).Scan(&out.Income, &out.Expenses)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not calculate insights"}); return }
+	out.Net = out.Income - out.Expenses
+	rows, err := s.db.QueryContext(r.Context(), `SELECT category, COALESCE(SUM(amount),0)
+		FROM transactions WHERE user_id=$1 AND kind='expense' AND date >= $2 AND date < $3
+		GROUP BY category ORDER BY SUM(amount) DESC, category ASC`, user.ID, start, end)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not load category spending"}); return }
+	for rows.Next() {
+		var item CategorySpend
+		if err := rows.Scan(&item.Category, &item.Amount); err != nil { rows.Close(); writeJSON(w, 500, map[string]string{"error":"Could not read category spending"}); return }
+		if out.Expenses > 0 { item.Share = item.Amount / out.Expenses * 100 }
+		out.ByCategory = append(out.ByCategory, item)
+	}
+	if err := rows.Err(); err != nil { rows.Close(); writeJSON(w, 500, map[string]string{"error":"Could not read category spending"}); return }
+	rows.Close()
+	trendRows, err := s.db.QueryContext(r.Context(), `SELECT TO_CHAR(month_start,'YYYY-MM'),
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0)
+		FROM (SELECT generate_series($2::date - INTERVAL '5 months', $2::date, INTERVAL '1 month')::date AS month_start) months
+		LEFT JOIN transactions t ON t.user_id=$1 AND t.date >= month_start AND t.date < month_start + INTERVAL '1 month'
+		GROUP BY month_start ORDER BY month_start`, user.ID, start)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not load monthly trend"}); return }
+	defer trendRows.Close()
+	for trendRows.Next() {
+		var item MonthTrend
+		if err := trendRows.Scan(&item.Month, &item.Income, &item.Expenses); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not read monthly trend"}); return }
+		out.MonthlyTrend = append(out.MonthlyTrend, item)
+	}
+	if err := trendRows.Err(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not read monthly trend"}); return }
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) budgets(w http.ResponseWriter, r *http.Request) {
+	user := currentUser(r)
+	switch r.Method {
+	case http.MethodGet:
+		month := r.URL.Query().Get("month")
+		if month == "" { month = time.Now().Format("2006-01") }
+		start, err := time.Parse("2006-01", month)
+		if err != nil || start.Format("2006-01") != month { writeJSON(w, 400, map[string]string{"error":"month must use YYYY-MM format"}); return }
+		rows, err := s.db.QueryContext(r.Context(), `SELECT b.id,b.category,TO_CHAR(b.month,'YYYY-MM'),b.amount,
+			COALESCE(SUM(t.amount),0)
+			FROM budgets b LEFT JOIN transactions t ON t.user_id=b.user_id AND t.category=b.category AND t.kind='expense' AND t.date >= b.month AND t.date < b.month + INTERVAL '1 month'
+			WHERE b.user_id=$1 AND b.month=$2
+			GROUP BY b.id,b.category,b.month,b.amount ORDER BY b.category`, user.ID, start)
+		if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not load budgets"}); return }
+		defer rows.Close()
+		items := []Budget{}
+		for rows.Next() {
+			var item Budget
+			if err := rows.Scan(&item.ID,&item.Category,&item.Month,&item.Limit,&item.Spent); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not read budgets"}); return }
+			item.Remaining = item.Limit - item.Spent
+			if item.Limit > 0 { item.Percent = item.Spent / item.Limit * 100 }
+			items = append(items, item)
+		}
+		if err := rows.Err(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not read budgets"}); return }
+		writeJSON(w, 200, items)
+	case http.MethodPost:
+		var input struct { Category string `json:"category"`; Month string `json:"month"`; Limit float64 `json:"limit"` }
+		if err := decodeJSON(w, r, &input); err != nil { writeJSON(w, 400, map[string]string{"error":"Invalid request body"}); return }
+		input.Category = strings.TrimSpace(input.Category)
+		start, err := time.Parse("2006-01", input.Month)
+		if err != nil || start.Format("2006-01") != input.Month || input.Category == "" || len(input.Category) > 80 || input.Limit <= 0 {
+			writeJSON(w, 400, map[string]string{"error":"Provide a category, month in YYYY-MM format, and a positive budget limit"}); return
+		}
+		var item Budget
+		err = s.db.QueryRowContext(r.Context(), `INSERT INTO budgets(user_id,category,month,amount)
+			VALUES($1,$2,$3,$4)
+			ON CONFLICT(user_id,category,month) DO UPDATE SET amount=EXCLUDED.amount,updated_at=NOW()
+			RETURNING id,category,TO_CHAR(month,'YYYY-MM'),amount`, user.ID,input.Category,start,input.Limit).Scan(&item.ID,&item.Category,&item.Month,&item.Limit)
+		if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not save budget"}); return }
+		item.Remaining = item.Limit
+		writeJSON(w, 200, item)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		writeJSON(w, 405, map[string]string{"error":"Method not allowed"})
+	}
+}
+
+func (s *Server) budgetByID(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete { w.Header().Set("Allow", "DELETE"); writeJSON(w, 405, map[string]string{"error":"Method not allowed"}); return }
+	id, err := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/api/budgets/"), 10, 64)
+	if err != nil || id < 1 { writeJSON(w, 400, map[string]string{"error":"Invalid budget ID"}); return }
+	user := currentUser(r)
+	result, err := s.db.ExecContext(r.Context(), "DELETE FROM budgets WHERE id=$1 AND user_id=$2", id, user.ID)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not delete budget"}); return }
+	count, _ := result.RowsAffected()
+	if count == 0 { writeJSON(w, 404, map[string]string{"error":"Budget not found"}); return }
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) transactions(w http.ResponseWriter,r *http.Request) {
