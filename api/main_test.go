@@ -73,7 +73,7 @@ func TestParseMPesaDate(t *testing.T) {
 
 func TestNormalizeCSVHeader(t *testing.T) {
 	if got:=normalizeCSVHeader("Receipt No.");got!="receiptno" { t.Fatalf("got %q",got) }
-	if got:=normalizeCSVHeader("﻿Receipt No.");got!="receiptno" { t.Fatalf("BOM header got %q",got) }
+	if got:=normalizeCSVHeader(string([]byte{0xEF,0xBB,0xBF})+"Receipt No.");got!="receiptno" { t.Fatalf("BOM header got %q",got) }
 	if got:=normalizeCSVHeader("Paid In (Ksh)");got!="paidinksh" { t.Fatalf("got %q",got) }
 }
 
