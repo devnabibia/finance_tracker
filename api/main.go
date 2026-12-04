@@ -274,30 +274,46 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	secret := os.Getenv("RESET_CODE_SECRET")
 	if secret == "" { writeJSON(w, 503, map[string]string{"error":"Password reset is not configured yet."}); return }
 	var userID int64
-	err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", input.Email).Scan(&userID)
-	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
-	var resetID int64
-	var storedHash string
-	err = s.db.QueryRowContext(r.Context(), `SELECT id,code_hash FROM password_resets WHERE user_id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 ORDER BY created_at DESC LIMIT 1`, userID).Scan(&resetID,&storedHash)
-	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
-	expected := resetCodeHash(secret,userID,input.Code)
-	if !hmac.Equal([]byte(storedHash),[]byte(expected)) {
-		_, _ = s.db.ExecContext(r.Context(), "UPDATE password_resets SET attempts=attempts+1 WHERE id=$1", resetID)
+	if err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", input.Email).Scan(&userID); err != nil {
 		writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
-	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
+
+	// Lock the active reset row before checking the code. This makes failed
+	// attempt counting and single-use consumption atomic under concurrent requests.
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
+	defer tx.Rollback()
+	var resetID int64
+	var storedHash string
+	err = tx.QueryRowContext(r.Context(), `SELECT id,code_hash FROM password_resets
+		WHERE user_id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, userID).Scan(&resetID, &storedHash)
+	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+
+	expected := resetCodeHash(secret, userID, input.Code)
+	if !hmac.Equal([]byte(storedHash), []byte(expected)) {
+		if _, err := tx.ExecContext(r.Context(), "UPDATE password_resets SET attempts=attempts+1 WHERE id=$1", resetID); err != nil {
+			writeJSON(w, 500, map[string]string{"error":"Could not verify reset code"}); return
+		}
+		if err := tx.Commit(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not verify reset code"}); return }
+		writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return
+	}
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
 	res, err := tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5", resetID)
-	if err == nil { var count int64; count,err=res.RowsAffected(); if err==nil && count==0 { err=errors.New("reset code already used") } }
-	if err == nil { _,err=tx.ExecContext(r.Context(), "UPDATE users SET password_hash=$1 WHERE id=$2", string(passwordHash), userID) }
-	if err == nil { _,err=tx.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1", userID) }
-	if err == nil { _,err=tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID) }
-	if err != nil { _=tx.Rollback(); writeJSON(w,400,map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
-	if err=tx.Commit(); err != nil { writeJSON(w,500,map[string]string{"error":"Could not update password"}); return }
+	if err == nil {
+		var count int64
+		count, err = res.RowsAffected()
+		if err == nil && count == 0 { err = errors.New("reset code already used") }
+	}
+	if err == nil { _, err = tx.ExecContext(r.Context(), "UPDATE users SET password_hash=$1 WHERE id=$2", string(passwordHash), userID) }
+	if err == nil { _, err = tx.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1", userID) }
+	if err == nil { _, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID) }
+	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+	if err = tx.Commit(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
 	clearSessionCookie(w)
-	writeJSON(w,200,map[string]string{"message":"Your password has been reset. Please sign in with your new password."})
+	writeJSON(w, 200, map[string]string{"message":"Your password has been reset. Please sign in with your new password."})
 }
 
 func resetCodeHash(secret string, userID int64, code string) string {
