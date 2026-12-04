@@ -43,7 +43,8 @@ func (s *Server) financialHealth(w http.ResponseWriter,r *http.Request) {
 	debtRatio:=0.0
 	if income>0 { debtRatio=debt/(income*12) } else if debt>0 { debtRatio=10 }
 
-	savingsScore:=clampHealth((savingsRate/20)*100)
+	savingsScore:=50.0
+	if income>0 { savingsScore=clampHealth((savingsRate/20)*100) }
 	budgetScore:=budgetAdherence
 	debtScore:=100.0
 	switch { case debtRatio<=0.5: debtScore=100; case debtRatio<=1: debtScore=80; case debtRatio<=2: debtScore=60; case debtRatio<=4: debtScore=40; default: debtScore=20 }
