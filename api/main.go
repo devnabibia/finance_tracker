@@ -207,8 +207,8 @@ func (s *Server) register(w http.ResponseWriter,r *http.Request) {
 	var input struct { Name string `json:"name"`; Email string `json:"email"`; Password string `json:"password"` }
 	if err:=decodeJSON(w,r,&input); err!=nil { writeJSON(w,400,map[string]string{"error":"Invalid request body"}); return }
 	input.Name=strings.TrimSpace(input.Name); input.Email=strings.ToLower(strings.TrimSpace(input.Email))
-	if len(input.Name)<2||len(input.Name)>100||!validEmail(input.Email)||len(input.Password)<12||len(input.Password)>72 {
-		writeJSON(w,400,map[string]string{"error":"Enter a valid name and email. Password must be 12–72 bytes."}); return
+	if len(input.Name)<2||len(input.Name)>100||!validEmail(input.Email)||len(input.Password)<6||len(input.Password)>72 {
+		writeJSON(w,400,map[string]string{"error":"Enter a valid name and email. Password must be at least 6 characters and no more than 72 bytes."}); return
 	}
 	hash,err:=bcrypt.GenerateFromPassword([]byte(input.Password),bcrypt.DefaultCost); if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not create account"}); return }
 	var user User
@@ -283,8 +283,8 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	var input struct { Email string `json:"email"`; Code string `json:"code"`; Password string `json:"password"` }
 	if err := decodeJSON(w, r, &input); err != nil { writeJSON(w, 400, map[string]string{"error":"Invalid request body"}); return }
 	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
-	if !validEmail(input.Email) || len(input.Code) != 6 || !digitsOnly(input.Code) || len(input.Password) < 12 || len(input.Password) > 72 {
-		writeJSON(w, 400, map[string]string{"error":"Enter your email, six-digit code, and a new password of 12–72 bytes."}); return
+	if !validEmail(input.Email) || len(input.Code) != 6 || !digitsOnly(input.Code) || len(input.Password) < 6 || len(input.Password) > 72 {
+		writeJSON(w, 400, map[string]string{"error":"Enter your email, six-digit code, and a new password of at least 6 characters (maximum 72 bytes)."}); return
 	}
 	secret := os.Getenv("RESET_CODE_SECRET")
 	if secret == "" { writeJSON(w, 503, map[string]string{"error":"Password reset is not configured yet."}); return }
