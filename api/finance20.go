@@ -51,6 +51,26 @@ func migrateFinance20(db *sql.DB) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS debts_user_idx ON debts(user_id,created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS recurring_schedules (
+			id BIGSERIAL PRIMARY KEY,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			description VARCHAR(200) NOT NULL,
+			category VARCHAR(80) NOT NULL,
+			kind VARCHAR(10) NOT NULL CHECK(kind IN ('income','expense')),
+			amount NUMERIC(14,2) NOT NULL CHECK(amount > 0),
+			frequency VARCHAR(10) NOT NULL CHECK(frequency IN ('daily','weekly','monthly','yearly')),
+			next_due DATE NOT NULL,
+			active BOOLEAN NOT NULL DEFAULT TRUE,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS recurring_due_idx ON recurring_schedules(active,next_due)`,
+		`CREATE TABLE IF NOT EXISTS recurring_occurrences (
+			schedule_id BIGINT NOT NULL REFERENCES recurring_schedules(id) ON DELETE CASCADE,
+			due_date DATE NOT NULL,
+			transaction_id BIGINT REFERENCES transactions(id) ON DELETE SET NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY(schedule_id,due_date)
+		)`,
 	}
 	for _, stmt := range statements {
 		if _, err := db.Exec(stmt); err != nil { return err }
