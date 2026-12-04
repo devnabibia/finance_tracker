@@ -64,6 +64,15 @@ func migrateFinance20(db *sql.DB) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
 		`CREATE INDEX IF NOT EXISTS recurring_due_idx ON recurring_schedules(active,next_due)`,
+		`CREATE TABLE IF NOT EXISTS imported_transactions (
+			id BIGSERIAL PRIMARY KEY,
+			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			provider VARCHAR(30) NOT NULL,
+			external_ref VARCHAR(100) NOT NULL,
+			transaction_id BIGINT REFERENCES transactions(id) ON DELETE SET NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			UNIQUE(user_id,provider,external_ref)
+		)`,
 		`CREATE TABLE IF NOT EXISTS recurring_occurrences (
 			schedule_id BIGINT NOT NULL REFERENCES recurring_schedules(id) ON DELETE CASCADE,
 			due_date DATE NOT NULL,
