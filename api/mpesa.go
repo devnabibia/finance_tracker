@@ -87,7 +87,7 @@ func (s *Server) importMPesa(w http.ResponseWriter, r *http.Request) {
 }
 
 func normalizeCSVHeader(value string) string {
-	value = strings.TrimPrefix(strings.TrimSpace(value), "﻿")
+	value = strings.TrimPrefix(strings.TrimSpace(value), string([]byte{0xEF,0xBB,0xBF}))
 	return strings.Map(func(r rune) rune {
 		if r>='a' && r<='z' || r>='A' && r<='Z' || r>='0' && r<='9' { return r }
 		return -1
