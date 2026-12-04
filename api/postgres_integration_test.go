@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // TestPostgresCurrencyAggregations exercises the real schema and the SQL used
@@ -101,4 +103,57 @@ func TestPostgresCurrencyAggregations(t *testing.T) {
 	if len(budgets) != 1 || budgets[0].Spent != 3000 || budgets[0].Remaining != 2000 {
 		t.Fatalf("unexpected budget aggregation: %+v", budgets)
 	}
+}
+
+
+// TestPostgresPasswordResetIsSingleUse verifies that a reset code changes the
+// password, revokes existing sessions, and cannot be replayed.
+func TestPostgresPasswordResetIsSingleUse(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" { t.Skip("TEST_DATABASE_URL is not configured") }
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	db.SetMaxOpenConns(2)
+	if err := db.PingContext(ctx); err != nil { t.Fatal(err) }
+	if err := migrate(db); err != nil { t.Fatal(err) }
+	if err := migrateFinance20(db); err != nil { t.Fatal(err) }
+
+	email := fmt.Sprintf("reset-integration-%d@example.test", time.Now().UnixNano())
+	var userID int64
+	if err := db.QueryRowContext(ctx, "INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING id",
+		"Reset Integration", email, "old-hash").Scan(&userID); err != nil { t.Fatal(err) }
+	defer db.ExecContext(context.Background(), "DELETE FROM users WHERE id=$1", userID)
+
+	const secret = "integration-reset-secret"
+	const code = "482159"
+	t.Setenv("RESET_CODE_SECRET", secret)
+	if _, err := db.ExecContext(ctx, "INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes')",
+		userID, resetCodeHash(secret, userID, code)); err != nil { t.Fatal(err) }
+	if _, err := db.ExecContext(ctx, "INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 day')",
+		userID, hashToken("existing-session-token")); err != nil { t.Fatal(err) }
+
+	server := &Server{db: db}
+	call := func() *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"email":%q,"code":%q,"password":"new-secure-password"}`, email, code)
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/reset-password", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		server.resetPassword(rec, req)
+		return rec
+	}
+	first := call()
+	if first.Code != http.StatusOK { t.Fatalf("first reset status=%d body=%s", first.Code, first.Body.String()) }
+	var passwordHash string
+	if err := db.QueryRowContext(ctx, "SELECT password_hash FROM users WHERE id=$1", userID).Scan(&passwordHash); err != nil { t.Fatal(err) }
+	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte("new-secure-password")); err != nil {
+		t.Fatal("password hash was not updated")
+	}
+	var sessions int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sessions WHERE user_id=$1", userID).Scan(&sessions); err != nil { t.Fatal(err) }
+	if sessions != 0 { t.Fatalf("expected sessions to be revoked, got %d", sessions) }
+
+	replay := call()
+	if replay.Code != http.StatusBadRequest { t.Fatalf("replayed reset code status=%d, want %d", replay.Code, http.StatusBadRequest) }
 }
