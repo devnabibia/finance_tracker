@@ -22,7 +22,7 @@
   let query = '';
   let showModal = false;
   let saving = false;
-  let form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: new Date().toISOString().slice(0,10) };
+  let form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: localDateInput() };
 
   const nav = [
     { label: 'Overview', icon: LayoutDashboard },
@@ -99,6 +99,13 @@
     } catch (e) { error = e.message || 'Could not connect to the finance API.'; }
     finally { loading = false; }
   }
+  function localDateInput(date = new Date()) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
   function money(value) {
     return new Intl.NumberFormat('en-KE', { style: 'currency', currency: 'KES', maximumFractionDigits: 0 }).format(value || 0);
   }
@@ -112,7 +119,7 @@
       const response = await fetch(API + '/api/transactions', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, amount: Number(form.amount) }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Could not save transaction');
-      showModal = false; form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: new Date().toISOString().slice(0,10) };
+      showModal = false; form = { description: '', category: 'Food & dining', kind: 'expense', amount: '', date: localDateInput() };
       await loadData();
     } catch (e) { error = e.message; }
     finally { saving = false; }
@@ -125,7 +132,15 @@
   function exportCSV() {
     const rows = [['Date','Description','Category','Type','Amount'], ...filtered.map(t => [t.date,t.description,t.category,t.kind,t.amount])];
     const csv = rows.map(row => row.map(v => '"' + String(v).replaceAll('"','""') + '"').join(',')).join('\n');
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); link.download = 'ledger-transactions.csv'; link.click(); URL.revokeObjectURL(link.href);
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ledger-transactions.csv';
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 </script>
 
