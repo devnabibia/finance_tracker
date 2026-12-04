@@ -13,6 +13,13 @@ Ledger is a personal finance tracker with a Svelte frontend and Go API. The mult
 - Per-user transaction listing, creation, deletion and summary calculations
 - PostgreSQL persistence
 - CSV export from the browser
+- Monthly income/expense insights, category breakdowns and six-month trends
+- Monthly category budgets with progress and over-budget indicators
+- Savings goals with target dates, contributions and progress tracking
+- Debt records with creditors, due dates, balances and repayment entries
+- Recurring income and expense schedules (daily, weekly, monthly and yearly)
+- Automatic recurring transaction posting with duplicate-safe occurrence records
+- M-Pesa CSV statement import with receipt-reference deduplication and suggested categories
 
 ## Project structure
 
@@ -92,5 +99,22 @@ Redeploy the frontend after changing `VITE_API_URL`.
 - `GET /api/auth/me`
 - `GET /api/health`
 - `GET /api/summary` (authenticated)
-- `GET|POST /api/transactions` (authenticated)
-- `DELETE /api/transactions/{id}` (authenticated)
+- `GET /api/insights?month=YYYY-MM` (authenticated)
+- `GET|POST /api/budgets` and `DELETE /api/budgets/{id}` (authenticated)
+- `GET|POST /api/goals`, `POST /api/goals/{id}/contributions`, `DELETE /api/goals/{id}` (authenticated)
+- `GET|POST /api/debts`, `POST /api/debts/{id}/payments`, `DELETE /api/debts/{id}` (authenticated)
+- `GET|POST /api/recurring`, `POST /api/recurring/{id}/status`, `DELETE /api/recurring/{id}` (authenticated)
+- `POST /api/import/mpesa` (authenticated multipart CSV upload)
+- `GET|POST /api/transactions` and `DELETE /api/transactions/{id}` (authenticated)
+
+
+## Finance Tracker 2.0 notes
+
+### Recurring schedules
+Recurring schedules are stored separately from transactions. A due schedule creates a real ledger transaction only when its due date arrives. The API scheduler checks for due schedules every 15 minutes while the Go service is running, and loading the recurring-schedules screen also processes any due entries for that account. Each schedule/date pair has a database uniqueness constraint to prevent duplicate posting. Monthly schedules created on the last day of a month continue to run on the last day of subsequent months.
+
+### M-Pesa statement import
+Use the **M-Pesa import** screen to upload a CSV statement. The importer expects columns equivalent to Receipt No., Completion Time, Details, Transaction Status, Paid In and Withdrawn. It imports completed rows with valid receipt references, classifies incoming and outgoing amounts, suggests a category from the description, and skips previously imported receipt references. Uploads are processed without saving the original statement file. Review imported descriptions and categories after import; suggested categories are not guaranteed to be correct.
+
+### Financial records
+Savings goals and debts are private to the signed-in account. Debt repayments update the outstanding debt and create an expense transaction in the same database transaction. Goal contributions update goal progress; they do not represent a bank transfer or automatically create a ledger transaction.
