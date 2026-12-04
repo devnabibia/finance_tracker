@@ -1,0 +1,48 @@
+/* Focused UI refinements layered over the existing Ledger design. */
+:root {
+  color-scheme: light;
+  --ledger-ink: #1d293b;
+  --ledger-muted: #778293;
+  --ledger-line: #e8edf2;
+  --ledger-green: #2d755c;
+  --ledger-green-soft: #edf4f0;
+}
+
+html { scroll-behavior: smooth; }
+body { color: var(--ledger-ink); }
+button, a, input, select { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid rgba(76, 145, 111, .35);
+  outline-offset: 2px;
+}
+button { transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease, box-shadow .18s ease; }
+.button.primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 7px 16px rgba(45, 117, 92, .18); }
+.button:active:not(:disabled) { transform: translateY(0); }
+.stat-card, .panel { box-shadow: 0 2px 8px rgba(24, 39, 56, .025); transition: box-shadow .2s ease, border-color .2s ease; }
+.stat-card:hover, .panel:hover { border-color: #dce6df; box-shadow: 0 8px 24px rgba(24, 39, 56, .055); }
+.nav-item { transition: background-color .16s ease, color .16s ease; }
+.nav-item:hover:not(.active) { background: #f6f8f7; color: #465b50; }
+.period-pill { user-select: none; }
+.table-wrap { scrollbar-width: thin; scrollbar-color: #cbd6ce transparent; }
+table tbody tr { transition: background-color .15s ease; }
+table tbody tr:hover { background: #fafcfb; }
+.delete-button { opacity: .55; }
+.table-wrap tr:hover .delete-button, .delete-button:focus-visible { opacity: 1; }
+.field input, .field select, .search-box { transition: border-color .18s ease, box-shadow .18s ease; }
+.field input:hover, .field select:hover { border-color: #cbd8cf; }
+.auth-card { box-shadow: 0 28px 80px rgba(20, 35, 25, .09); }
+.auth-card .field input { min-height: 46px; }
+.auth-submit { min-height: 48px; }
+.modal-backdrop { overflow-y: auto; }
+.transaction-modal { max-height: min(92vh, 760px); overflow-y: auto; }
+.error-banner { gap: 16px; line-height: 1.5; }
+.empty-state, .empty-table { line-height: 1.6; }
+@media (max-width: 800px) {
+  .content { padding-bottom: 36px; }
+  .table-wrap { margin-right: -2px; }
+  .transaction-modal { padding: 21px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
