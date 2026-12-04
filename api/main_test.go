@@ -86,3 +86,13 @@ func TestClampHealth(t *testing.T) {
 	cases:=[]struct{input,want float64}{{-10,0},{0,0},{55,55},{100,100},{140,100}}
 	for _,tc:=range cases { if got:=clampHealth(tc.input);got!=tc.want { t.Errorf("clampHealth(%v)=%v, want %v",tc.input,got,tc.want) } }
 }
+
+
+func TestSupportedCurrency(t *testing.T) {
+	for _, currency := range []string{"KES", "USD", "EUR", "GBP"} {
+		if !supportedCurrency(currency) { t.Errorf("%s should be supported", currency) }
+	}
+	for _, currency := range []string{"", "JPY", "kes", "US"} {
+		if supportedCurrency(currency) { t.Errorf("%q should not be supported", currency) }
+	}
+}
