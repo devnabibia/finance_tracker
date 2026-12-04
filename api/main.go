@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -132,7 +133,7 @@ func main() {
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
 	addr := env("ADDR", ":8080")
-	server := &http.Server{Addr: addr, Handler: cors(mux), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 30*time.Second, IdleTimeout: 60*time.Second}
+	server := &http.Server{Addr: addr, Handler: securityHeaders(cors(mux)), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 30*time.Second, IdleTimeout: 60*time.Second}
 	log.Printf("Finance API listening on %s", addr)
 	log.Fatal(server.ListenAndServe())
 }
@@ -545,13 +546,33 @@ func env(key,fallback string)string{if v:=os.Getenv(key);v!=""{return v};return 
 
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
-		origin:=r.Header.Get("Origin"); allowed:=strings.TrimRight(os.Getenv("FRONTEND_ORIGIN"),"/")
+		origin:=strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")),"/")
+		allowed:=strings.TrimRight(strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN")),"/")
 		w.Header().Add("Vary","Origin")
-		if origin!=""&&allowed!=""&&origin==allowed { w.Header().Set("Access-Control-Allow-Origin",allowed); w.Header().Set("Access-Control-Allow-Credentials","true") }
-		if r.Method==http.MethodOptions {
-			if origin!=""&&(allowed==""||origin!=allowed) { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
-			w.Header().Set("Access-Control-Allow-Headers","Content-Type"); w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS"); w.WriteHeader(http.StatusNoContent); return
+		if origin!="" {
+			if allowed=="" || origin!=allowed { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
+			w.Header().Set("Access-Control-Allow-Origin",allowed)
+			w.Header().Set("Access-Control-Allow-Credentials","true")
 		}
+		if r.Method==http.MethodOptions {
+			if origin=="" || allowed=="" { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
+			w.Header().Set("Access-Control-Allow-Headers","Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w,r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		w.Header().Set("X-Content-Type-Options","nosniff")
+		w.Header().Set("X-Frame-Options","DENY")
+		w.Header().Set("Referrer-Policy","no-referrer")
+		w.Header().Set("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Cache-Control","no-store")
 		next.ServeHTTP(w,r)
 	})
 }
