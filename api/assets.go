@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
@@ -115,4 +114,3 @@ func parseOptionalDate(value string) (time.Time,error) {
 	return parsed,nil
 }
 
-var _ = sql.ErrNoRows
