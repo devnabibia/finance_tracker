@@ -124,6 +124,7 @@ func main() {
 	mux.Handle("/api/assets", s.requireAuth(http.HandlerFunc(s.assets)))
 	mux.Handle("/api/assets/", s.requireAuth(http.HandlerFunc(s.assetByID)))
 	mux.Handle("/api/net-worth", s.requireAuth(http.HandlerFunc(s.netWorth)))
+	mux.Handle("/api/financial-health", s.requireAuth(http.HandlerFunc(s.financialHealth)))
 	mux.Handle("/api/transactions", s.requireAuth(http.HandlerFunc(s.transactions)))
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
