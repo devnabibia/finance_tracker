@@ -1,7 +1,8 @@
 <script>
   import { onMount } from 'svelte';
   import Insights from './Insights.svelte';
-  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown } from 'lucide-svelte';
+  import Goals from './Goals.svelte';
+  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown, Target } from 'lucide-svelte';
 
   const API = import.meta.env.VITE_API_URL || '';
   let active = 'Overview';
@@ -28,7 +29,8 @@
   const nav = [
     { label: 'Overview', icon: LayoutDashboard },
     { label: 'Transactions', icon: ArrowLeftRight },
-    { label: 'Insights', icon: ChartNoAxesCombined }
+    { label: 'Insights', icon: ChartNoAxesCombined },
+    { label: 'Goals & debt', icon: Target }
   ];
   const categories = ['Food & dining','Housing','Transport','Shopping','Health','Salary','Freelance','Bills','Other'];
   $: filtered = transactions.filter(t => (t.description + ' ' + t.category).toLowerCase().includes(query.toLowerCase()));
@@ -213,6 +215,8 @@
       {#if error}<div class="error-banner">{error}<button on:click={loadData}>Retry</button></div>{/if}
       {#if active === 'Insights'}
         <Insights />
+      {:else if active === 'Goals & debt'}
+        <Goals />
       {:else}
       <div class="page-heading">
         <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>{greeting}, {firstName} <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
