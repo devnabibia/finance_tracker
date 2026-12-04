@@ -120,6 +120,45 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+
+func TestCORSRejectsMissingFrontendOrigin(t *testing.T) {
+	t.Setenv("FRONTEND_ORIGIN", "")
+	handler := cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", nil)
+	req.Header.Set("Origin", "https://app.example.com")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unconfigured origin status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+
+	preflight := httptest.NewRequest(http.MethodOptions, "/api/auth/login", nil)
+	preflight.Header.Set("Origin", "https://app.example.com")
+	preflightRec := httptest.NewRecorder()
+	handler.ServeHTTP(preflightRec, preflight)
+	if preflightRec.Code != http.StatusForbidden {
+		t.Fatalf("unconfigured preflight status = %d, want %d", preflightRec.Code, http.StatusForbidden)
+	}
+}
+
+func TestCORSAllowsNonBrowserRequestsWithoutOrigin(t *testing.T) {
+	t.Setenv("FRONTEND_ORIGIN", "")
+	called := false
+	handler := cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent || !called {
+		t.Fatalf("originless request status=%d, handler called=%v", rec.Code, called)
+	}
+}
+
 func TestCORSRejectsUnconfiguredAndForeignOrigins(t *testing.T) {
 	t.Setenv("FRONTEND_ORIGIN", "https://app.example.com")
 	handler := cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
