@@ -163,10 +163,11 @@ func advanceRecurringDate(value time.Time, frequency string) time.Time {
 		if day>last { day=last }
 		return time.Date(next.Year(),next.Month(),day,0,0,0,0,time.UTC)
 	default:
+		currentLast:=time.Date(value.Year(),value.Month()+1,0,0,0,0,0,time.UTC).Day()
 		next:=time.Date(value.Year(),value.Month()+1,1,0,0,0,0,time.UTC)
-		day:=value.Day()
 		last:=time.Date(next.Year(),next.Month()+1,0,0,0,0,0,time.UTC).Day()
-		if day>last { day=last }
+		day:=value.Day()
+		if day==currentLast { day=last } else if day>last { day=last }
 		return time.Date(next.Year(),next.Month(),day,0,0,0,0,time.UTC)
 	}
 }
