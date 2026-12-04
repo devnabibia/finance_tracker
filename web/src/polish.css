@@ -46,3 +46,15 @@ table tbody tr:hover { background: #fafcfb; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+
+
+.category-panel{padding:20px 22px;margin-top:16px}
+.category-period{font-size:10px;color:#9aa3af}
+.category-bars{display:grid;gap:15px;margin-top:21px}
+.category-bar-row{display:grid;gap:7px}
+.category-bar-label{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px}
+.category-bar-label strong{font-weight:650;color:#596477}
+.category-bar-label span{font-weight:700;color:#354257;white-space:nowrap}
+.category-bar-track{height:8px;border-radius:10px;background:#f0f3f1;overflow:hidden}
+.category-bar-track span{display:block;height:100%;border-radius:10px;background:linear-gradient(90deg,#9bc8ae,#5e9b7d)}
+@media(max-width:800px){.category-panel{padding:17px}}

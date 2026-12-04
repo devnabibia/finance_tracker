@@ -6,7 +6,8 @@
   import MpesaImport from './MpesaImport.svelte';
   import NetWorth from './NetWorth.svelte';
   import FinancialHealth from './FinancialHealth.svelte';
-  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown, Target, Repeat2, FileSpreadsheet, Landmark, HeartPulse } from 'lucide-svelte';
+  import Bills from './Bills.svelte';
+  import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown, Target, Repeat2, FileSpreadsheet, Landmark, HeartPulse, ReceiptText } from 'lucide-svelte';
 
   const API = import.meta.env.VITE_API_URL || '';
   let active = 'Overview';
@@ -38,7 +39,8 @@
     { label: 'Recurring', icon: Repeat2 },
     { label: 'M-Pesa import', icon: FileSpreadsheet },
     { label: 'Net worth', icon: Landmark },
-    { label: 'Financial health', icon: HeartPulse }
+    { label: 'Financial health', icon: HeartPulse },
+    { label: 'Bill reminders', icon: ReceiptText }
   ];
   const categories = ['Food & dining','Housing','Transport','Shopping','Health','Salary','Freelance','Bills','Other'];
   $: filtered = transactions.filter(t => (t.description + ' ' + t.category).toLowerCase().includes(query.toLowerCase()));
@@ -48,6 +50,9 @@
   $: userInitials = (currentUser?.name || currentUser?.email || 'U').trim().split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase();
   $: spentPercent = summary.monthlyIncome ? Math.min(100, Math.round(summary.monthlySpend / summary.monthlyIncome * 100)) : 0;
   $: maxAmount = Math.max(1, ...transactions.slice(0,7).map(t => t.amount));
+  $: monthTransactions = transactions.filter(t => String(t.date || '').slice(0,7) === localDateInput().slice(0,7));
+  $: categoryTotals = Object.entries(monthTransactions.filter(t => t.kind === 'expense').reduce((acc,t) => { const key=t.category || 'Other'; acc[key]=(acc[key] || 0) + Number(t.amountKes ?? t.amount ?? 0); return acc; },{})).sort((a,b) => b[1]-a[1]).slice(0,5);
+  $: maxCategoryTotal = Math.max(1,...categoryTotals.map(item=>item[1]));
 
 
   onMount(() => {
@@ -233,6 +238,8 @@
         <NetWorth />
       {:else if active === 'Financial health'}
         <FinancialHealth />
+      {:else if active === 'Bill reminders'}
+        <Bills />
       {:else}
       <div class="page-heading">
         <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>{greeting}, {firstName} <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
@@ -271,6 +278,19 @@
           </div>
         </section>
       </div>
+
+      <section class="panel category-panel">
+        <div class="panel-heading"><div><h2>Where your money goes</h2><p>Top spending categories this month, in KES equivalent</p></div><span class="category-period">{monthLabel}</span></div>
+        {#if categoryTotals.length === 0}
+          <div class="empty-state">Your spending categories will appear here after you add expenses this month.</div>
+        {:else}
+          <div class="category-bars">
+            {#each categoryTotals as item}
+              <div class="category-bar-row"><div class="category-bar-label"><strong>{item[0]}</strong><span>{money(item[1])}</span></div><div class="category-bar-track"><span style={'width:' + Math.max(3,item[1]/maxCategoryTotal*100) + '%'}></span></div></div>
+            {/each}
+          </div>
+        {/if}
+      </section>
 
       <section class="panel all-transactions">
         <div class="panel-heading"><div><h2>All transactions</h2><p>Keep track of every shilling</p></div><div class="table-actions"><label class="search-box"><Search size={16}/><input bind:value={query} placeholder="Search transactions…"/></label><button class="button secondary small" on:click={exportCSV}><Download size={15}/> CSV</button></div></div>

@@ -103,6 +103,7 @@ func main() {
 	if err := migrate(db); err != nil { log.Fatal("database migration failed: ", err) }
 	if err := migrateFinance20(db); err != nil { log.Fatal("Finance Tracker 2.0 migration failed: ", err) }
 	if err := migrateAuthRateLimits(db); err != nil { log.Fatal("authentication rate-limit migration failed: ", err) }
+	if err := migrateBillReminders(db); err != nil { log.Fatal("bill reminder migration failed: ", err) }
 
 	s := &Server{db: db}
 	go s.recurringScheduler()
@@ -125,6 +126,8 @@ func main() {
 	mux.Handle("/api/recurring", s.requireAuth(http.HandlerFunc(s.recurring)))
 	mux.Handle("/api/recurring/", s.requireAuth(http.HandlerFunc(s.recurringByID)))
 	mux.Handle("/api/import/mpesa", s.requireAuth(http.HandlerFunc(s.importMPesa)))
+	mux.Handle("/api/bills", s.requireAuth(http.HandlerFunc(s.bills)))
+	mux.Handle("/api/bills/", s.requireAuth(http.HandlerFunc(s.billByID)))
 	mux.Handle("/api/assets", s.requireAuth(http.HandlerFunc(s.assets)))
 	mux.Handle("/api/assets/", s.requireAuth(http.HandlerFunc(s.assetByID)))
 	mux.Handle("/api/net-worth", s.requireAuth(http.HandlerFunc(s.netWorth)))
