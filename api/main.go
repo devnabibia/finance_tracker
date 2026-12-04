@@ -38,6 +38,9 @@ type Transaction struct {
 	Category string `json:"category"`
 	Kind string `json:"kind"`
 	Amount float64 `json:"amount"`
+	Currency string `json:"currency"`
+	ExchangeRateToKES float64 `json:"exchangeRateToKes"`
+	AmountKES float64 `json:"amountKes"`
 	Date string `json:"date"`
 	CreatedAt time.Time `json:"createdAt"`
 }
@@ -369,11 +372,11 @@ func (s *Server) summary(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodGet { w.Header().Set("Allow","GET"); writeJSON(w,405,map[string]string{"error":"Method not allowed"}); return }
 	user:=currentUser(r); var out Summary
 	err:=s.db.QueryRowContext(r.Context(),`SELECT
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE -amount END),0),
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='income' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount ELSE 0 END),0)
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE -(amount * exchange_rate_to_kes) END),0),
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='income' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount * exchange_rate_to_kes ELSE 0 END),0)
 		FROM transactions WHERE user_id=$1`,user.ID).Scan(&out.Balance,&out.Income,&out.Expenses,&out.MonthlyIncome,&out.MonthlySpend)
 	if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not calculate summary"}); return }
 	if out.Income>0 { out.SavingsRate=(out.Income-out.Expenses)/out.Income*100 }
@@ -391,14 +394,14 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	out := Insights{Month: month, ByCategory: []CategorySpend{}, MonthlyTrend: []MonthTrend{}}
 	err = s.db.QueryRowContext(r.Context(), `SELECT
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0)
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount * exchange_rate_to_kes ELSE 0 END),0)
 		FROM transactions WHERE user_id=$1 AND date >= $2 AND date < $3`, user.ID, start, end).Scan(&out.Income, &out.Expenses)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not calculate insights"}); return }
 	out.Net = out.Income - out.Expenses
-	rows, err := s.db.QueryContext(r.Context(), `SELECT category, COALESCE(SUM(amount),0)
+	rows, err := s.db.QueryContext(r.Context(), `SELECT category, COALESCE(SUM(amount * exchange_rate_to_kes),0)
 		FROM transactions WHERE user_id=$1 AND kind='expense' AND date >= $2 AND date < $3
-		GROUP BY category ORDER BY SUM(amount) DESC, category ASC`, user.ID, start, end)
+		GROUP BY category ORDER BY SUM(amount * exchange_rate_to_kes) DESC, category ASC`, user.ID, start, end)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not load category spending"}); return }
 	for rows.Next() {
 		var item CategorySpend
@@ -409,8 +412,8 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	if err := rows.Err(); err != nil { rows.Close(); writeJSON(w, 500, map[string]string{"error":"Could not read category spending"}); return }
 	rows.Close()
 	trendRows, err := s.db.QueryContext(r.Context(), `SELECT TO_CHAR(month_start,'YYYY-MM'),
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0)
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount * exchange_rate_to_kes ELSE 0 END),0)
 		FROM (SELECT generate_series($2::date - INTERVAL '5 months', $2::date, INTERVAL '1 month')::date AS month_start) months
 		LEFT JOIN transactions t ON t.user_id=$1 AND t.date >= month_start AND t.date < month_start + INTERVAL '1 month'
 		GROUP BY month_start ORDER BY month_start`, user.ID, start)
@@ -434,7 +437,7 @@ func (s *Server) budgets(w http.ResponseWriter, r *http.Request) {
 		start, err := time.Parse("2006-01", month)
 		if err != nil || start.Format("2006-01") != month { writeJSON(w, 400, map[string]string{"error":"month must use YYYY-MM format"}); return }
 		rows, err := s.db.QueryContext(r.Context(), `SELECT b.id,b.category,TO_CHAR(b.month,'YYYY-MM'),b.amount,
-			COALESCE(SUM(t.amount),0)
+			COALESCE(SUM(t.amount * t.exchange_rate_to_kes),0)
 			FROM budgets b LEFT JOIN transactions t ON t.user_id=b.user_id AND t.category=b.category AND t.kind='expense' AND t.date >= b.month AND t.date < b.month + INTERVAL '1 month'
 			WHERE b.user_id=$1 AND b.month=$2
 			GROUP BY b.id,b.category,b.month,b.amount ORDER BY b.category`, user.ID, start)
@@ -490,22 +493,26 @@ func (s *Server) transactions(w http.ResponseWriter,r *http.Request) {
 	case http.MethodGet:
 		limit,err:=parseLimit(r.URL.Query().Get("limit")); if err!=nil { writeJSON(w,400,map[string]string{"error":"limit must be between 1 and 100"}); return }
 		offset,err:=parseOffset(r.URL.Query().Get("offset")); if err!=nil { writeJSON(w,400,map[string]string{"error":"offset must be a non-negative integer"}); return }
-		rows,err:=s.db.QueryContext(r.Context(),`SELECT id,description,category,kind,amount,date,created_at FROM transactions WHERE user_id=$1 ORDER BY date DESC,id DESC LIMIT $2 OFFSET $3`,user.ID,limit,offset)
+		rows,err:=s.db.QueryContext(r.Context(),`SELECT id,description,category,kind,amount,currency,exchange_rate_to_kes,amount*exchange_rate_to_kes,date,created_at FROM transactions WHERE user_id=$1 ORDER BY date DESC,id DESC LIMIT $2 OFFSET $3`,user.ID,limit,offset)
 		if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not load transactions"}); return }; defer rows.Close()
 		items:=[]Transaction{}
-		for rows.Next() { var t Transaction; if err:=rows.Scan(&t.ID,&t.Description,&t.Category,&t.Kind,&t.Amount,&t.Date,&t.CreatedAt);err!=nil { writeJSON(w,500,map[string]string{"error":"Could not read transactions"}); return }; t.Date=t.Date[:10]; items=append(items,t) }
+		for rows.Next() { var t Transaction; if err:=rows.Scan(&t.ID,&t.Description,&t.Category,&t.Kind,&t.Amount,&t.Currency,&t.ExchangeRateToKES,&t.AmountKES,&t.Date,&t.CreatedAt);err!=nil { writeJSON(w,500,map[string]string{"error":"Could not read transactions"}); return }; t.Date=t.Date[:10]; items=append(items,t) }
 		if err:=rows.Err();err!=nil { writeJSON(w,500,map[string]string{"error":"Could not read transactions"}); return }
 		writeJSON(w,200,items)
 	case http.MethodPost:
 		var t Transaction
 		if err:=decodeJSON(w,r,&t);err!=nil { writeJSON(w,400,map[string]string{"error":"Invalid JSON or unknown field"}); return }
 		t.Description=strings.TrimSpace(t.Description); t.Category=strings.TrimSpace(t.Category)
+		t.Currency=strings.ToUpper(strings.TrimSpace(t.Currency))
+		if t.Currency=="" { t.Currency="KES" }
+		if t.ExchangeRateToKES==0 && t.Currency=="KES" { t.ExchangeRateToKES=1 }
 		date,err:=time.Parse("2006-01-02",t.Date)
-		if t.Description==""||len(t.Description)>200||t.Category==""||len(t.Category)>80||t.Amount<=0||(t.Kind!="income"&&t.Kind!="expense")||err!=nil||date.Format("2006-01-02")!=t.Date {
+		if t.Description==""||len(t.Description)>200||t.Category==""||len(t.Category)>80||t.Amount<=0||(t.Kind!="income"&&t.Kind!="expense")||!supportedCurrency(t.Currency)||t.ExchangeRateToKES<=0||(t.Currency=="KES"&&t.ExchangeRateToKES!=1)||err!=nil||date.Format("2006-01-02")!=t.Date {
 			writeJSON(w,400,map[string]string{"error":"Provide a description, category, positive amount, valid type and date"}); return
 		}
-		err=s.db.QueryRowContext(r.Context(),`INSERT INTO transactions(user_id,description,category,kind,amount,date) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,created_at`,user.ID,t.Description,t.Category,t.Kind,t.Amount,t.Date).Scan(&t.ID,&t.CreatedAt)
+		err=s.db.QueryRowContext(r.Context(),`INSERT INTO transactions(user_id,description,category,kind,amount,currency,exchange_rate_to_kes,date) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,created_at`,user.ID,t.Description,t.Category,t.Kind,t.Amount,t.Currency,t.ExchangeRateToKES,t.Date).Scan(&t.ID,&t.CreatedAt)
 		if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not save transaction"}); return }
+		t.AmountKES=t.Amount*t.ExchangeRateToKES
 		writeJSON(w,201,t)
 	default: w.Header().Set("Allow","GET, POST"); writeJSON(w,405,map[string]string{"error":"Method not allowed"})
 	}
