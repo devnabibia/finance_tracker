@@ -21,6 +21,8 @@ Ledger is a personal finance tracker with a Svelte frontend and Go API. The mult
 - Automatic recurring transaction posting with duplicate-safe occurrence records
 - M-Pesa CSV statement import with receipt-reference deduplication and suggested categories
 - Net worth dashboard combining recorded cash flow, asset valuations and outstanding debts
+- Financial health score based on savings rate, budget adherence and debt-to-income ratio
+- Monthly spending forecast based on average daily spend
 - Asset register for property, vehicles, investments and equipment, with valuation history
 
 ## Project structure
@@ -108,7 +110,7 @@ Redeploy the frontend after changing `VITE_API_URL`.
 - `GET|POST /api/recurring`, `POST /api/recurring/{id}/status`, `DELETE /api/recurring/{id}` (authenticated)
 - `POST /api/import/mpesa` (authenticated multipart CSV upload)
 - `GET|POST /api/assets`, `POST /api/assets/{id}/valuations`, `DELETE /api/assets/{id}` (authenticated)
-- `GET /api/net-worth` (authenticated)
+- `GET /api/net-worth` and `GET /api/financial-health` (authenticated)
 - `GET|POST /api/transactions` and `DELETE /api/transactions/{id}` (authenticated)
 
 
@@ -126,3 +128,7 @@ Savings goals and debts are private to the signed-in account. Debt repayments up
 
 ### Net worth and assets
 The net worth endpoint combines the ledger's cumulative income-minus-expense position, the latest valuation for each recorded asset, and outstanding debt balances. The cash position is a ledger-derived estimate, not a live bank balance. Asset valuations are user-entered estimates in KES; add non-cash assets only if the cash position already includes the funds, to avoid double-counting. Valuation history is retained when values are updated and is removed only when the asset is deleted.
+
+
+### Financial health and forecast
+The financial health indicator is an educational budgeting snapshot, not a credit score or a professional assessment. It weighs the current month's savings rate, category-budget adherence and outstanding debt relative to annualized current-month income. The monthly spending forecast extrapolates the average daily spend recorded so far; irregular expenses can make the projection inaccurate. If no income has been recorded, the savings component uses a neutral baseline rather than treating missing data as a zero savings rate.
