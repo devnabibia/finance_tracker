@@ -121,6 +121,9 @@ func main() {
 	mux.Handle("/api/recurring", s.requireAuth(http.HandlerFunc(s.recurring)))
 	mux.Handle("/api/recurring/", s.requireAuth(http.HandlerFunc(s.recurringByID)))
 	mux.Handle("/api/import/mpesa", s.requireAuth(http.HandlerFunc(s.importMPesa)))
+	mux.Handle("/api/assets", s.requireAuth(http.HandlerFunc(s.assets)))
+	mux.Handle("/api/assets/", s.requireAuth(http.HandlerFunc(s.assetByID)))
+	mux.Handle("/api/net-worth", s.requireAuth(http.HandlerFunc(s.netWorth)))
 	mux.Handle("/api/transactions", s.requireAuth(http.HandlerFunc(s.transactions)))
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
