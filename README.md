@@ -20,6 +20,8 @@ Ledger is a personal finance tracker with a Svelte frontend and Go API. The mult
 - Recurring income and expense schedules (daily, weekly, monthly and yearly)
 - Automatic recurring transaction posting with duplicate-safe occurrence records
 - M-Pesa CSV statement import with receipt-reference deduplication and suggested categories
+- Net worth dashboard combining recorded cash flow, asset valuations and outstanding debts
+- Asset register for property, vehicles, investments and equipment, with valuation history
 
 ## Project structure
 
@@ -105,6 +107,8 @@ Redeploy the frontend after changing `VITE_API_URL`.
 - `GET|POST /api/debts`, `POST /api/debts/{id}/payments`, `DELETE /api/debts/{id}` (authenticated)
 - `GET|POST /api/recurring`, `POST /api/recurring/{id}/status`, `DELETE /api/recurring/{id}` (authenticated)
 - `POST /api/import/mpesa` (authenticated multipart CSV upload)
+- `GET|POST /api/assets`, `POST /api/assets/{id}/valuations`, `DELETE /api/assets/{id}` (authenticated)
+- `GET /api/net-worth` (authenticated)
 - `GET|POST /api/transactions` and `DELETE /api/transactions/{id}` (authenticated)
 
 
@@ -118,3 +122,7 @@ Use the **M-Pesa import** screen to upload a CSV statement. The importer expects
 
 ### Financial records
 Savings goals and debts are private to the signed-in account. Debt repayments update the outstanding debt and create an expense transaction in the same database transaction. Goal contributions update goal progress; they do not represent a bank transfer or automatically create a ledger transaction.
+
+
+### Net worth and assets
+The net worth endpoint combines the ledger's cumulative income-minus-expense position, the latest valuation for each recorded asset, and outstanding debt balances. The cash position is a ledger-derived estimate, not a live bank balance. Asset valuations are user-entered estimates in KES; add non-cash assets only if the cash position already includes the funds, to avoid double-counting. Valuation history is retained when values are updated and is removed only when the asset is deleted.
