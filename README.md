@@ -13,6 +13,17 @@ Ledger is a personal finance tracker with a Svelte frontend and Go API. The mult
 - Per-user transaction listing, creation, deletion and summary calculations
 - PostgreSQL persistence
 - CSV export from the browser
+- Monthly income/expense insights, category breakdowns and six-month trends
+- Monthly category budgets with progress and over-budget indicators
+- Savings goals with target dates, contributions and progress tracking
+- Debt records with creditors, due dates, balances and repayment entries
+- Recurring income and expense schedules (daily, weekly, monthly and yearly)
+- Automatic recurring transaction posting with duplicate-safe occurrence records
+- M-Pesa CSV statement import with receipt-reference deduplication and suggested categories
+- Net worth dashboard combining recorded cash flow, asset valuations and outstanding debts
+- Financial health score based on savings rate, budget adherence and debt-to-income ratio
+- Monthly spending forecast based on average daily spend
+- Asset register for property, vehicles, investments and equipment, with valuation history
 
 ## Project structure
 
@@ -92,5 +103,40 @@ Redeploy the frontend after changing `VITE_API_URL`.
 - `GET /api/auth/me`
 - `GET /api/health`
 - `GET /api/summary` (authenticated)
-- `GET|POST /api/transactions` (authenticated)
-- `DELETE /api/transactions/{id}` (authenticated)
+- `GET /api/insights?month=YYYY-MM` (authenticated)
+- `GET|POST /api/budgets` and `DELETE /api/budgets/{id}` (authenticated)
+- `GET|POST /api/goals`, `POST /api/goals/{id}/contributions`, `DELETE /api/goals/{id}` (authenticated)
+- `GET|POST /api/debts`, `POST /api/debts/{id}/payments`, `DELETE /api/debts/{id}` (authenticated)
+- `GET|POST /api/recurring`, `POST /api/recurring/{id}/status`, `DELETE /api/recurring/{id}` (authenticated)
+- `POST /api/import/mpesa` (authenticated multipart CSV upload)
+- `GET|POST /api/assets`, `POST /api/assets/{id}/valuations`, `DELETE /api/assets/{id}` (authenticated)
+- `GET /api/net-worth` and `GET /api/financial-health` (authenticated)
+- `GET|POST /api/transactions` and `DELETE /api/transactions/{id}` (authenticated)
+
+
+## Finance Tracker 2.0 notes
+
+### Recurring schedules
+Recurring schedules are stored separately from transactions. A due schedule creates a real ledger transaction only when its due date arrives. The API scheduler checks for due schedules every 15 minutes while the Go service is running, and loading the recurring-schedules screen also processes any due entries for that account. Each schedule/date pair has a database uniqueness constraint to prevent duplicate posting. Monthly schedules created on the last day of a month continue to run on the last day of subsequent months.
+
+### M-Pesa statement import
+Use the **M-Pesa import** screen to upload a CSV statement. The importer expects columns equivalent to Receipt No., Completion Time, Details, Transaction Status, Paid In and Withdrawn. It imports completed rows with valid receipt references, classifies incoming and outgoing amounts, suggests a category from the description, and skips previously imported receipt references. Uploads are processed without saving the original statement file. Review imported descriptions and categories after import; suggested categories are not guaranteed to be correct.
+
+### Financial records
+Savings goals and debts are private to the signed-in account. Debt repayments update the outstanding debt and create an expense transaction in the same database transaction. Goal contributions update goal progress; they do not represent a bank transfer or automatically create a ledger transaction.
+
+
+### Net worth and assets
+The net worth endpoint combines the ledger's cumulative income-minus-expense position, the latest valuation for each recorded asset, and outstanding debt balances. The cash position is a ledger-derived estimate, not a live bank balance. Asset valuations are user-entered estimates in KES; add non-cash assets only if the cash position already includes the funds, to avoid double-counting. Valuation history is retained when values are updated and is removed only when the asset is deleted.
+
+
+### Financial health and forecast
+The financial health indicator is an educational budgeting snapshot, not a credit score or a professional assessment. It weighs the current month's savings rate, category-budget adherence and outstanding debt relative to annualized current-month income. The monthly spending forecast extrapolates the average daily spend recorded so far; irregular expenses can make the projection inaccurate. If no income has been recorded, the savings component uses a neutral baseline rather than treating missing data as a zero savings rate.
+
+
+### Multi-currency transactions
+Transactions can be recorded in KES, USD, EUR or GBP. KES remains the dashboard reporting currency. For non-KES entries, enter the exchange rate used at the time of the transaction (one unit of the selected currency to KES); the rate is stored with the transaction so historical totals do not change when exchange rates move. Existing records and imported M-Pesa activity default to KES at 1:1. This release uses manually supplied rates and does not fetch live FX rates.
+
+
+### API security configuration
+Set `FRONTEND_ORIGIN` to the exact deployed frontend origin (scheme and host, with no path), for example `https://your-app.example.com`. Cross-origin browser requests are accepted only from that exact origin; requests with a different or unconfigured Origin are rejected. Browser preflight requests require the configured origin. The API also sends no-store, anti-framing, MIME-sniffing, referrer and restrictive content-security headers. Session cookies are HttpOnly and Secure by default; set `COOKIE_SECURE=false` only for local HTTP development. Keep `RESET_CODE_SECRET`, `RESEND_API_KEY` and database credentials in the hosting provider's secret environment settings, never in source control.

@@ -38,6 +38,9 @@ type Transaction struct {
 	Category string `json:"category"`
 	Kind string `json:"kind"`
 	Amount float64 `json:"amount"`
+	Currency string `json:"currency"`
+	ExchangeRateToKES float64 `json:"exchangeRateToKes"`
+	AmountKES float64 `json:"amountKes"`
 	Date string `json:"date"`
 	CreatedAt time.Time `json:"createdAt"`
 }
@@ -98,8 +101,11 @@ func main() {
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil { log.Fatal("database connection failed: ", err) }
 	if err := migrate(db); err != nil { log.Fatal("database migration failed: ", err) }
+	if err := migrateFinance20(db); err != nil { log.Fatal("Finance Tracker 2.0 migration failed: ", err) }
+	if err := migrateAuthRateLimits(db); err != nil { log.Fatal("authentication rate-limit migration failed: ", err) }
 
 	s := &Server{db: db}
+	go s.recurringScheduler()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.health)
 	mux.HandleFunc("/api/auth/register", s.register)
@@ -112,11 +118,22 @@ func main() {
 	mux.Handle("/api/insights", s.requireAuth(http.HandlerFunc(s.insights)))
 	mux.Handle("/api/budgets", s.requireAuth(http.HandlerFunc(s.budgets)))
 	mux.Handle("/api/budgets/", s.requireAuth(http.HandlerFunc(s.budgetByID)))
+	mux.Handle("/api/goals", s.requireAuth(http.HandlerFunc(s.goals)))
+	mux.Handle("/api/goals/", s.requireAuth(http.HandlerFunc(s.goalByID)))
+	mux.Handle("/api/debts", s.requireAuth(http.HandlerFunc(s.debts)))
+	mux.Handle("/api/debts/", s.requireAuth(http.HandlerFunc(s.debtByID)))
+	mux.Handle("/api/recurring", s.requireAuth(http.HandlerFunc(s.recurring)))
+	mux.Handle("/api/recurring/", s.requireAuth(http.HandlerFunc(s.recurringByID)))
+	mux.Handle("/api/import/mpesa", s.requireAuth(http.HandlerFunc(s.importMPesa)))
+	mux.Handle("/api/assets", s.requireAuth(http.HandlerFunc(s.assets)))
+	mux.Handle("/api/assets/", s.requireAuth(http.HandlerFunc(s.assetByID)))
+	mux.Handle("/api/net-worth", s.requireAuth(http.HandlerFunc(s.netWorth)))
+	mux.Handle("/api/financial-health", s.requireAuth(http.HandlerFunc(s.financialHealth)))
 	mux.Handle("/api/transactions", s.requireAuth(http.HandlerFunc(s.transactions)))
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
 	addr := env("ADDR", ":8080")
-	server := &http.Server{Addr: addr, Handler: cors(mux), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 30*time.Second, IdleTimeout: 60*time.Second}
+	server := &http.Server{Addr: addr, Handler: securityHeaders(cors(authRateLimit(db, mux))), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 30*time.Second, IdleTimeout: 60*time.Second}
 	log.Printf("Finance API listening on %s", addr)
 	log.Fatal(server.ListenAndServe())
 }
@@ -225,15 +242,26 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	var userID int64
 	err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", email).Scan(&userID)
 	if err != nil { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
-	var recent bool
-	_ = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM password_resets WHERE user_id=$1 AND created_at > NOW() - INTERVAL '60 seconds')", userID).Scan(&recent)
-	if recent { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not generate reset code"}); return }
 	code := fmt.Sprintf("%06d", n.Int64())
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not start password reset"}); return }
-	if _, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID); err == nil {
+	// Serialize reset requests per account so simultaneous requests cannot
+	// bypass the one-minute cooldown or leave multiple valid codes.
+	if _, err = tx.ExecContext(r.Context(), "SELECT pg_advisory_xact_lock($1)", userID); err == nil {
+		var recent bool
+		err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM password_resets WHERE user_id=$1 AND created_at > NOW() - INTERVAL '60 seconds')", userID).Scan(&recent)
+		if err == nil && recent {
+			_ = tx.Rollback()
+			writeJSON(w, 200, map[string]string{"message":resetMessage})
+			return
+		}
+	}
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID)
+	}
+	if err == nil {
 		_, err = tx.ExecContext(r.Context(), "INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes')", userID, resetCodeHash(secret,userID,code))
 	}
 	if err != nil { _ = tx.Rollback(); writeJSON(w, 500, map[string]string{"error":"Could not create reset code"}); return }
@@ -258,30 +286,46 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	secret := os.Getenv("RESET_CODE_SECRET")
 	if secret == "" { writeJSON(w, 503, map[string]string{"error":"Password reset is not configured yet."}); return }
 	var userID int64
-	err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", input.Email).Scan(&userID)
-	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
-	var resetID int64
-	var storedHash string
-	err = s.db.QueryRowContext(r.Context(), `SELECT id,code_hash FROM password_resets WHERE user_id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 ORDER BY created_at DESC LIMIT 1`, userID).Scan(&resetID,&storedHash)
-	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
-	expected := resetCodeHash(secret,userID,input.Code)
-	if !hmac.Equal([]byte(storedHash),[]byte(expected)) {
-		_, _ = s.db.ExecContext(r.Context(), "UPDATE password_resets SET attempts=attempts+1 WHERE id=$1", resetID)
+	if err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", input.Email).Scan(&userID); err != nil {
 		writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return
 	}
-	passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
-	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
+
+	// Lock the active reset row before checking the code. This makes failed
+	// attempt counting and single-use consumption atomic under concurrent requests.
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
+	defer tx.Rollback()
+	var resetID int64
+	var storedHash string
+	err = tx.QueryRowContext(r.Context(), `SELECT id,code_hash FROM password_resets
+		WHERE user_id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5
+		ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, userID).Scan(&resetID, &storedHash)
+	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+
+	expected := resetCodeHash(secret, userID, input.Code)
+	if !hmac.Equal([]byte(storedHash), []byte(expected)) {
+		if _, err := tx.ExecContext(r.Context(), "UPDATE password_resets SET attempts=attempts+1 WHERE id=$1", resetID); err != nil {
+			writeJSON(w, 500, map[string]string{"error":"Could not verify reset code"}); return
+		}
+		if err := tx.Commit(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not verify reset code"}); return }
+		writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return
+	}
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
 	res, err := tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE id=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5", resetID)
-	if err == nil { var count int64; count,err=res.RowsAffected(); if err==nil && count==0 { err=errors.New("reset code already used") } }
-	if err == nil { _,err=tx.ExecContext(r.Context(), "UPDATE users SET password_hash=$1 WHERE id=$2", string(passwordHash), userID) }
-	if err == nil { _,err=tx.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1", userID) }
-	if err == nil { _,err=tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID) }
-	if err != nil { _=tx.Rollback(); writeJSON(w,400,map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
-	if err=tx.Commit(); err != nil { writeJSON(w,500,map[string]string{"error":"Could not update password"}); return }
+	if err == nil {
+		var count int64
+		count, err = res.RowsAffected()
+		if err == nil && count == 0 { err = errors.New("reset code already used") }
+	}
+	if err == nil { _, err = tx.ExecContext(r.Context(), "UPDATE users SET password_hash=$1 WHERE id=$2", string(passwordHash), userID) }
+	if err == nil { _, err = tx.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1", userID) }
+	if err == nil { _, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID) }
+	if err != nil { writeJSON(w, 400, map[string]string{"error":"The code is invalid or has expired. Request a new one."}); return }
+	if err = tx.Commit(); err != nil { writeJSON(w, 500, map[string]string{"error":"Could not update password"}); return }
 	clearSessionCookie(w)
-	writeJSON(w,200,map[string]string{"message":"Your password has been reset. Please sign in with your new password."})
+	writeJSON(w, 200, map[string]string{"message":"Your password has been reset. Please sign in with your new password."})
 }
 
 func resetCodeHash(secret string, userID int64, code string) string {
@@ -356,11 +400,11 @@ func (s *Server) summary(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodGet { w.Header().Set("Allow","GET"); writeJSON(w,405,map[string]string{"error":"Method not allowed"}); return }
 	user:=currentUser(r); var out Summary
 	err:=s.db.QueryRowContext(r.Context(),`SELECT
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE -amount END),0),
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='income' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount ELSE 0 END),0)
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE -(amount * exchange_rate_to_kes) END),0),
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='income' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' AND TO_CHAR(date,'YYYY-MM')=TO_CHAR(CURRENT_DATE,'YYYY-MM') THEN amount * exchange_rate_to_kes ELSE 0 END),0)
 		FROM transactions WHERE user_id=$1`,user.ID).Scan(&out.Balance,&out.Income,&out.Expenses,&out.MonthlyIncome,&out.MonthlySpend)
 	if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not calculate summary"}); return }
 	if out.Income>0 { out.SavingsRate=(out.Income-out.Expenses)/out.Income*100 }
@@ -378,14 +422,14 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	user := currentUser(r)
 	out := Insights{Month: month, ByCategory: []CategorySpend{}, MonthlyTrend: []MonthTrend{}}
 	err = s.db.QueryRowContext(r.Context(), `SELECT
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0)
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount * exchange_rate_to_kes ELSE 0 END),0)
 		FROM transactions WHERE user_id=$1 AND date >= $2 AND date < $3`, user.ID, start, end).Scan(&out.Income, &out.Expenses)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not calculate insights"}); return }
 	out.Net = out.Income - out.Expenses
-	rows, err := s.db.QueryContext(r.Context(), `SELECT category, COALESCE(SUM(amount),0)
+	rows, err := s.db.QueryContext(r.Context(), `SELECT category, COALESCE(SUM(amount * exchange_rate_to_kes),0)
 		FROM transactions WHERE user_id=$1 AND kind='expense' AND date >= $2 AND date < $3
-		GROUP BY category ORDER BY SUM(amount) DESC, category ASC`, user.ID, start, end)
+		GROUP BY category ORDER BY SUM(amount * exchange_rate_to_kes) DESC, category ASC`, user.ID, start, end)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not load category spending"}); return }
 	for rows.Next() {
 		var item CategorySpend
@@ -396,8 +440,8 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	if err := rows.Err(); err != nil { rows.Close(); writeJSON(w, 500, map[string]string{"error":"Could not read category spending"}); return }
 	rows.Close()
 	trendRows, err := s.db.QueryContext(r.Context(), `SELECT TO_CHAR(month_start,'YYYY-MM'),
-		COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE 0 END),0),
-		COALESCE(SUM(CASE WHEN kind='expense' THEN amount ELSE 0 END),0)
+		COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN kind='expense' THEN amount * exchange_rate_to_kes ELSE 0 END),0)
 		FROM (SELECT generate_series($2::date - INTERVAL '5 months', $2::date, INTERVAL '1 month')::date AS month_start) months
 		LEFT JOIN transactions t ON t.user_id=$1 AND t.date >= month_start AND t.date < month_start + INTERVAL '1 month'
 		GROUP BY month_start ORDER BY month_start`, user.ID, start)
@@ -421,7 +465,7 @@ func (s *Server) budgets(w http.ResponseWriter, r *http.Request) {
 		start, err := time.Parse("2006-01", month)
 		if err != nil || start.Format("2006-01") != month { writeJSON(w, 400, map[string]string{"error":"month must use YYYY-MM format"}); return }
 		rows, err := s.db.QueryContext(r.Context(), `SELECT b.id,b.category,TO_CHAR(b.month,'YYYY-MM'),b.amount,
-			COALESCE(SUM(t.amount),0)
+			COALESCE(SUM(t.amount * t.exchange_rate_to_kes),0)
 			FROM budgets b LEFT JOIN transactions t ON t.user_id=b.user_id AND t.category=b.category AND t.kind='expense' AND t.date >= b.month AND t.date < b.month + INTERVAL '1 month'
 			WHERE b.user_id=$1 AND b.month=$2
 			GROUP BY b.id,b.category,b.month,b.amount ORDER BY b.category`, user.ID, start)
@@ -477,22 +521,26 @@ func (s *Server) transactions(w http.ResponseWriter,r *http.Request) {
 	case http.MethodGet:
 		limit,err:=parseLimit(r.URL.Query().Get("limit")); if err!=nil { writeJSON(w,400,map[string]string{"error":"limit must be between 1 and 100"}); return }
 		offset,err:=parseOffset(r.URL.Query().Get("offset")); if err!=nil { writeJSON(w,400,map[string]string{"error":"offset must be a non-negative integer"}); return }
-		rows,err:=s.db.QueryContext(r.Context(),`SELECT id,description,category,kind,amount,date,created_at FROM transactions WHERE user_id=$1 ORDER BY date DESC,id DESC LIMIT $2 OFFSET $3`,user.ID,limit,offset)
+		rows,err:=s.db.QueryContext(r.Context(),`SELECT id,description,category,kind,amount,currency,exchange_rate_to_kes,amount*exchange_rate_to_kes,date,created_at FROM transactions WHERE user_id=$1 ORDER BY date DESC,id DESC LIMIT $2 OFFSET $3`,user.ID,limit,offset)
 		if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not load transactions"}); return }; defer rows.Close()
 		items:=[]Transaction{}
-		for rows.Next() { var t Transaction; if err:=rows.Scan(&t.ID,&t.Description,&t.Category,&t.Kind,&t.Amount,&t.Date,&t.CreatedAt);err!=nil { writeJSON(w,500,map[string]string{"error":"Could not read transactions"}); return }; t.Date=t.Date[:10]; items=append(items,t) }
+		for rows.Next() { var t Transaction; if err:=rows.Scan(&t.ID,&t.Description,&t.Category,&t.Kind,&t.Amount,&t.Currency,&t.ExchangeRateToKES,&t.AmountKES,&t.Date,&t.CreatedAt);err!=nil { writeJSON(w,500,map[string]string{"error":"Could not read transactions"}); return }; t.Date=t.Date[:10]; items=append(items,t) }
 		if err:=rows.Err();err!=nil { writeJSON(w,500,map[string]string{"error":"Could not read transactions"}); return }
 		writeJSON(w,200,items)
 	case http.MethodPost:
 		var t Transaction
 		if err:=decodeJSON(w,r,&t);err!=nil { writeJSON(w,400,map[string]string{"error":"Invalid JSON or unknown field"}); return }
 		t.Description=strings.TrimSpace(t.Description); t.Category=strings.TrimSpace(t.Category)
+		t.Currency=strings.ToUpper(strings.TrimSpace(t.Currency))
+		if t.Currency=="" { t.Currency="KES" }
+		if t.ExchangeRateToKES==0 && t.Currency=="KES" { t.ExchangeRateToKES=1 }
 		date,err:=time.Parse("2006-01-02",t.Date)
-		if t.Description==""||len(t.Description)>200||t.Category==""||len(t.Category)>80||t.Amount<=0||(t.Kind!="income"&&t.Kind!="expense")||err!=nil||date.Format("2006-01-02")!=t.Date {
+		if t.Description==""||len(t.Description)>200||t.Category==""||len(t.Category)>80||t.Amount<=0||(t.Kind!="income"&&t.Kind!="expense")||!supportedCurrency(t.Currency)||t.ExchangeRateToKES<=0||(t.Currency=="KES"&&t.ExchangeRateToKES!=1)||err!=nil||date.Format("2006-01-02")!=t.Date {
 			writeJSON(w,400,map[string]string{"error":"Provide a description, category, positive amount, valid type and date"}); return
 		}
-		err=s.db.QueryRowContext(r.Context(),`INSERT INTO transactions(user_id,description,category,kind,amount,date) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,created_at`,user.ID,t.Description,t.Category,t.Kind,t.Amount,t.Date).Scan(&t.ID,&t.CreatedAt)
+		err=s.db.QueryRowContext(r.Context(),`INSERT INTO transactions(user_id,description,category,kind,amount,currency,exchange_rate_to_kes,date) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,created_at`,user.ID,t.Description,t.Category,t.Kind,t.Amount,t.Currency,t.ExchangeRateToKES,t.Date).Scan(&t.ID,&t.CreatedAt)
 		if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not save transaction"}); return }
+		t.AmountKES=t.Amount*t.ExchangeRateToKES
 		writeJSON(w,201,t)
 	default: w.Header().Set("Allow","GET, POST"); writeJSON(w,405,map[string]string{"error":"Method not allowed"})
 	}
@@ -525,13 +573,33 @@ func env(key,fallback string)string{if v:=os.Getenv(key);v!=""{return v};return 
 
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
-		origin:=r.Header.Get("Origin"); allowed:=strings.TrimRight(os.Getenv("FRONTEND_ORIGIN"),"/")
+		origin:=strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")),"/")
+		allowed:=strings.TrimRight(strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN")),"/")
 		w.Header().Add("Vary","Origin")
-		if origin!=""&&allowed!=""&&origin==allowed { w.Header().Set("Access-Control-Allow-Origin",allowed); w.Header().Set("Access-Control-Allow-Credentials","true") }
-		if r.Method==http.MethodOptions {
-			if origin!=""&&(allowed==""||origin!=allowed) { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
-			w.Header().Set("Access-Control-Allow-Headers","Content-Type"); w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS"); w.WriteHeader(http.StatusNoContent); return
+		if origin!="" {
+			if allowed=="" || origin!=allowed { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
+			w.Header().Set("Access-Control-Allow-Origin",allowed)
+			w.Header().Set("Access-Control-Allow-Credentials","true")
 		}
+		if r.Method==http.MethodOptions {
+			if origin=="" || allowed=="" { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
+			w.Header().Set("Access-Control-Allow-Headers","Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w,r)
+	})
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		w.Header().Set("X-Content-Type-Options","nosniff")
+		w.Header().Set("X-Frame-Options","DENY")
+		w.Header().Set("Referrer-Policy","no-referrer")
+		w.Header().Set("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'")
+		w.Header().Set("Cache-Control","no-store")
 		next.ServeHTTP(w,r)
 	})
 }
