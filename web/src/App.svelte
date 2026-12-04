@@ -51,7 +51,7 @@
   $: spentPercent = summary.monthlyIncome ? Math.min(100, Math.round(summary.monthlySpend / summary.monthlyIncome * 100)) : 0;
   $: maxAmount = Math.max(1, ...transactions.slice(0,7).map(t => t.amount));
   $: monthTransactions = transactions.filter(t => String(t.date || '').slice(0,7) === localDateInput().slice(0,7));
-  $: categoryTotals = Object.values(monthTransactions.filter(t => t.kind === 'expense').reduce((acc,t) => { const key=t.category || 'Other'; acc[key]=(acc[key] || 0) + Number(t.amountKes ?? t.amount ?? 0); return acc; },{})).sort((a,b) => b[1]-a[1]).slice(0,5);
+  $: categoryTotals = Object.entries(monthTransactions.filter(t => t.kind === 'expense').reduce((acc,t) => { const key=t.category || 'Other'; acc[key]=(acc[key] || 0) + Number(t.amountKes ?? t.amount ?? 0); return acc; },{})).sort((a,b) => b[1]-a[1]).slice(0,5);
   $: maxCategoryTotal = Math.max(1,...categoryTotals.map(item=>item[1]));
 
 
