@@ -136,3 +136,7 @@ The financial health indicator is an educational budgeting snapshot, not a credi
 
 ### Multi-currency transactions
 Transactions can be recorded in KES, USD, EUR or GBP. KES remains the dashboard reporting currency. For non-KES entries, enter the exchange rate used at the time of the transaction (one unit of the selected currency to KES); the rate is stored with the transaction so historical totals do not change when exchange rates move. Existing records and imported M-Pesa activity default to KES at 1:1. This release uses manually supplied rates and does not fetch live FX rates.
+
+
+### API security configuration
+Set `FRONTEND_ORIGIN` to the exact deployed frontend origin (scheme and host, with no path), for example `https://your-app.example.com`. Cross-origin browser requests are accepted only from that exact origin; requests with a different or unconfigured Origin are rejected. Browser preflight requests require the configured origin. The API also sends no-store, anti-framing, MIME-sniffing, referrer and restrictive content-security headers. Session cookies are HttpOnly and Secure by default; set `COOKIE_SECURE=false` only for local HTTP development. Keep `RESET_CODE_SECRET`, `RESEND_API_KEY` and database credentials in the hosting provider's secret environment settings, never in source control.
