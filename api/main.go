@@ -241,15 +241,26 @@ func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	var userID int64
 	err := s.db.QueryRowContext(r.Context(), "SELECT id FROM users WHERE email=$1", email).Scan(&userID)
 	if err != nil { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
-	var recent bool
-	_ = s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM password_resets WHERE user_id=$1 AND created_at > NOW() - INTERVAL '60 seconds')", userID).Scan(&recent)
-	if recent { writeJSON(w, 200, map[string]string{"message":resetMessage}); return }
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not generate reset code"}); return }
 	code := fmt.Sprintf("%06d", n.Int64())
 	tx, err := s.db.BeginTx(r.Context(), nil)
 	if err != nil { writeJSON(w, 500, map[string]string{"error":"Could not start password reset"}); return }
-	if _, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID); err == nil {
+	// Serialize reset requests per account so simultaneous requests cannot
+	// bypass the one-minute cooldown or leave multiple valid codes.
+	if _, err = tx.ExecContext(r.Context(), "SELECT pg_advisory_xact_lock($1)", userID); err == nil {
+		var recent bool
+		err = tx.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM password_resets WHERE user_id=$1 AND created_at > NOW() - INTERVAL '60 seconds')", userID).Scan(&recent)
+		if err == nil && recent {
+			_ = tx.Rollback()
+			writeJSON(w, 200, map[string]string{"message":resetMessage})
+			return
+		}
+	}
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), "UPDATE password_resets SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL", userID)
+	}
+	if err == nil {
 		_, err = tx.ExecContext(r.Context(), "INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '10 minutes')", userID, resetCodeHash(secret,userID,code))
 	}
 	if err != nil { _ = tx.Rollback(); writeJSON(w, 500, map[string]string{"error":"Could not create reset code"}); return }
