@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import Insights from './Insights.svelte';
   import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown } from 'lucide-svelte';
 
   const API = import.meta.env.VITE_API_URL || '';
@@ -210,6 +211,9 @@
 
     <section class="content">
       {#if error}<div class="error-banner">{error}<button on:click={loadData}>Retry</button></div>{/if}
+      {#if active === 'Insights'}
+        <Insights />
+      {:else}
       <div class="page-heading">
         <div><div class="eyebrow">YOUR FINANCIAL OVERVIEW</div><h1>{greeting}, {firstName} <span>✦</span></h1><p>Here's what's happening with your money.</p></div>
         <div class="heading-actions"><button class="button secondary" on:click={exportCSV}><Download size={16}/> Export</button><button class="button primary" on:click={() => showModal = true}><Plus size={17}/> Add transaction</button></div>
@@ -257,6 +261,7 @@
         </tbody></table></div>
       </section>
       <footer class="page-footer"><span>© 2026 Ledger. Your money, your clarity.</span><span><span class="footer-dot"></span> Data stored locally in your finance database</span></footer>
+      {/if}
     </section>
   </main>
 </div>
