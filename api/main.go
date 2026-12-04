@@ -102,6 +102,7 @@ func main() {
 	if err := db.PingContext(ctx); err != nil { log.Fatal("database connection failed: ", err) }
 	if err := migrate(db); err != nil { log.Fatal("database migration failed: ", err) }
 	if err := migrateFinance20(db); err != nil { log.Fatal("Finance Tracker 2.0 migration failed: ", err) }
+	if err := migrateAuthRateLimits(db); err != nil { log.Fatal("authentication rate-limit migration failed: ", err) }
 
 	s := &Server{db: db}
 	go s.recurringScheduler()
@@ -132,7 +133,7 @@ func main() {
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
 	addr := env("ADDR", ":8080")
-	server := &http.Server{Addr: addr, Handler: securityHeaders(cors(mux)), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 30*time.Second, IdleTimeout: 60*time.Second}
+	server := &http.Server{Addr: addr, Handler: securityHeaders(cors(authRateLimit(db, mux))), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 30*time.Second, IdleTimeout: 60*time.Second}
 	log.Printf("Finance API listening on %s", addr)
 	log.Fatal(server.ListenAndServe())
 }
