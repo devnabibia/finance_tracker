@@ -98,6 +98,7 @@ func main() {
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil { log.Fatal("database connection failed: ", err) }
 	if err := migrate(db); err != nil { log.Fatal("database migration failed: ", err) }
+	if err := migrateFinance20(db); err != nil { log.Fatal("Finance Tracker 2.0 migration failed: ", err) }
 
 	s := &Server{db: db}
 	mux := http.NewServeMux()
@@ -112,6 +113,10 @@ func main() {
 	mux.Handle("/api/insights", s.requireAuth(http.HandlerFunc(s.insights)))
 	mux.Handle("/api/budgets", s.requireAuth(http.HandlerFunc(s.budgets)))
 	mux.Handle("/api/budgets/", s.requireAuth(http.HandlerFunc(s.budgetByID)))
+	mux.Handle("/api/goals", s.requireAuth(http.HandlerFunc(s.goals)))
+	mux.Handle("/api/goals/", s.requireAuth(http.HandlerFunc(s.goalByID)))
+	mux.Handle("/api/debts", s.requireAuth(http.HandlerFunc(s.debts)))
+	mux.Handle("/api/debts/", s.requireAuth(http.HandlerFunc(s.debtByID)))
 	mux.Handle("/api/transactions", s.requireAuth(http.HandlerFunc(s.transactions)))
 	mux.Handle("/api/transactions/", s.requireAuth(http.HandlerFunc(s.transactionByID)))
 
