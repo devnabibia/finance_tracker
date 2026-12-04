@@ -99,7 +99,7 @@ func (s *Server) netWorth(w http.ResponseWriter,r *http.Request) {
 	if r.Method!=http.MethodGet { w.Header().Set("Allow","GET"); writeJSON(w,405,map[string]string{"error":"Method not allowed"}); return }
 	user:=currentUser(r)
 	var item NetWorthSummary
-	err:=s.db.QueryRowContext(r.Context(),`SELECT COALESCE(SUM(CASE WHEN kind='income' THEN amount ELSE -amount END),0) FROM transactions WHERE user_id=$1`,user.ID).Scan(&item.CashPosition)
+	err:=s.db.QueryRowContext(r.Context(),`SELECT COALESCE(SUM(CASE WHEN kind='income' THEN amount * exchange_rate_to_kes ELSE -(amount * exchange_rate_to_kes) END),0) FROM transactions WHERE user_id=$1`,user.ID).Scan(&item.CashPosition)
 	if err==nil { err=s.db.QueryRowContext(r.Context(),`SELECT COALESCE(SUM(latest.value),0),COUNT(*) FROM assets a LEFT JOIN LATERAL (SELECT value FROM asset_valuations WHERE asset_id=a.id ORDER BY valuation_date DESC,id DESC LIMIT 1) latest ON TRUE WHERE a.user_id=$1`,user.ID).Scan(&item.Assets,&item.AssetCount) }
 	if err==nil { err=s.db.QueryRowContext(r.Context(),`SELECT COALESCE(SUM(balance),0),COUNT(*) FROM debts WHERE user_id=$1 AND balance>0`,user.ID).Scan(&item.Liabilities,&item.DebtCount) }
 	if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not calculate net worth"}); return }
