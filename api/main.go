@@ -99,7 +99,6 @@ func main() {
 	if err := db.PingContext(ctx); err != nil { log.Fatal("database connection failed: ", err) }
 	if err := migrate(db); err != nil { log.Fatal("database migration failed: ", err) }
 	if err := migrateFinance20(db); err != nil { log.Fatal("Finance Tracker 2.0 migration failed: ", err) }
-	if err := migrateRecurring(db); err != nil { log.Fatal("recurring schedule migration failed: ", err) }
 
 	s := &Server{db: db}
 	go s.recurringScheduler()
