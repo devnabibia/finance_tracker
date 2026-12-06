@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { HeartPulse, TrendingUp, Wallet, ShieldCheck, RefreshCw, Lightbulb, CalendarDays } from 'lucide-svelte';
 
-  const API=import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   let health=null;
   let loading=true;
   let error='';
