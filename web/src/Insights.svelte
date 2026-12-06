@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Plus, Trash2, TrendingUp, TrendingDown, Wallet, Target, RefreshCw } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   const categories = ['Food & dining', 'Housing', 'Transport', 'Shopping', 'Health', 'Bills', 'Education', 'Entertainment', 'Other'];
   const monthNow = () => {
     const now = new Date();

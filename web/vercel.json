@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://finance-tracker-api-eb6t.onrender.com/api/:path*"
+    }
+  ]
+}

@@ -9,7 +9,9 @@
   import Bills from './Bills.svelte';
   import { Wallet, LayoutDashboard, ArrowLeftRight, ChartNoAxesCombined, Settings, Plus, Search, Bell, ArrowUpRight, ArrowDownRight, MoreHorizontal, CalendarDays, Download, X, Check, Trash2, ChevronDown, Target, Repeat2, FileSpreadsheet, Landmark, HeartPulse, ReceiptText } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  // Production requests use the Vercel same-origin /api rewrite so session cookies
+  // are first-party. Local development can still use VITE_API_URL when provided.
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   let active = 'Overview';
   let authenticated = false;
   let authChecking = true;

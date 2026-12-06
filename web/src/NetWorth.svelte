@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Building2, CarFront, BriefcaseBusiness, Laptop, Plus, Trash2, RefreshCw, TrendingUp, TrendingDown, Wallet, Landmark, CheckCircle2 } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   const categories = ['property','vehicle','investment','equipment','other'];
   let assets = [];
   let summary = { cashPosition:0, assets:0, liabilities:0, netWorth:0, assetCount:0, debtCount:0 };

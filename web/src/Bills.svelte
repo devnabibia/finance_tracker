@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { BellRing, Plus, Check, Trash2, CalendarClock, CircleAlert, ReceiptText, X } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   let bills = [];
   let loading = true;
   let saving = false;
