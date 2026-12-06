@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Target, Plus, TrendingDown, Trash2, CalendarDays, CheckCircle2 } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   let goals = [];
   let debts = [];
   let loading = true;
