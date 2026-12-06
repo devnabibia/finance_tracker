@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Plus, Repeat2, CalendarClock, Pause, Play, Trash2, CheckCircle2, RefreshCw } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   const categories = ['Food & dining','Housing','Transport','Shopping','Health','Salary','Freelance','Bills','Education','Subscriptions','Debt repayment','Other'];
   const today = () => {
     const d = new Date();
