@@ -20,7 +20,8 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -211,10 +212,23 @@ func (s *Server) register(w http.ResponseWriter,r *http.Request) {
 		writeJSON(w,400,map[string]string{"error":"Enter a valid name and email. Password must be at least 6 characters and no more than 72 bytes."}); return
 	}
 	hash,err:=bcrypt.GenerateFromPassword([]byte(input.Password),bcrypt.DefaultCost); if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not create account"}); return }
+	// Create the account and its first session in one transaction. A failed
+	// session insert must never leave an account that cannot be signed in to.
+	tx,err:=s.db.BeginTx(r.Context(),nil)
+	if err!=nil { writeJSON(w,500,map[string]string{"error":"Could not create account. Please try again."}); return }
+	defer tx.Rollback()
 	var user User
-	err=s.db.QueryRowContext(r.Context(),`INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING id,name,email`,input.Name,input.Email,string(hash)).Scan(&user.ID,&user.Name,&user.Email)
-	if err!=nil { writeJSON(w,409,map[string]string{"error":"An account with that email may already exist"}); return }
-	if err:=s.createSession(w,r,user.ID); err!=nil { writeJSON(w,500,map[string]string{"error":"Account created, but sign-in could not be completed. Please log in."}); return }
+	err=tx.QueryRowContext(r.Context(),`INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING id,name,email`,input.Name,input.Email,string(hash)).Scan(&user.ID,&user.Name,&user.Email)
+	if err!=nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err,&pgErr) && pgErr.Code=="23505" { writeJSON(w,409,map[string]string{"error":"An account with this email already exists. Sign in instead."}); return }
+		log.Printf("registration database insert failed: %v",err)
+		writeJSON(w,500,map[string]string{"error":"We could not create your account right now. Please try again."}); return
+	}
+	cookie,err:=s.createSessionCookie(r.Context(),tx,user.ID)
+	if err!=nil { log.Printf("registration session creation failed: %v",err); writeJSON(w,500,map[string]string{"error":"We could not start your account session. Please try again."}); return }
+	if err=tx.Commit(); err!=nil { log.Printf("registration transaction commit failed: %v",err); writeJSON(w,500,map[string]string{"error":"We could not finish creating your account. Please try again."}); return }
+	http.SetCookie(w,cookie)
 	writeJSON(w,201,user)
 }
 
@@ -377,11 +391,21 @@ func (s *Server) me(w http.ResponseWriter,r *http.Request) {
 	user,_:=r.Context().Value(userContextKey).(User); writeJSON(w,200,user)
 }
 
-func (s *Server) createSession(w http.ResponseWriter,r *http.Request,userID int64) error {
-	raw:=make([]byte,32); if _,err:=rand.Read(raw);err!=nil{return err}
+type sessionExecer interface {
+	ExecContext(context.Context,string,...any) (sql.Result,error)
+}
+
+func (s *Server) createSessionCookie(ctx context.Context, execer sessionExecer, userID int64) (*http.Cookie,error) {
+	raw:=make([]byte,32); if _,err:=rand.Read(raw);err!=nil{return nil,err}
 	token:=hex.EncodeToString(raw); expires:=time.Now().Add(7*24*time.Hour)
-	if _,err:=s.db.ExecContext(r.Context(),`INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,$3)`,userID,hashToken(token),expires);err!=nil{return err}
-	http.SetCookie(w,&http.Cookie{Name:"finance_session",Value:token,Path:"/",HttpOnly:true,Secure:os.Getenv("COOKIE_SECURE")!="false",SameSite:http.SameSiteNoneMode,Expires:expires,MaxAge:7*24*60*60})
+	if _,err:=execer.ExecContext(ctx,`INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,$3)`,userID,hashToken(token),expires);err!=nil{return nil,err}
+	return &http.Cookie{Name:"finance_session",Value:token,Path:"/",HttpOnly:true,Secure:os.Getenv("COOKIE_SECURE")!="false",SameSite:http.SameSiteLaxMode,Expires:expires,MaxAge:7*24*60*60},nil
+}
+
+func (s *Server) createSession(w http.ResponseWriter,r *http.Request,userID int64) error {
+	cookie,err:=s.createSessionCookie(r.Context(),s.db,userID)
+	if err!=nil{return err}
+	http.SetCookie(w,cookie)
 	return nil
 }
 
