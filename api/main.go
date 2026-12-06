@@ -599,23 +599,43 @@ func parseOffset(raw string)(int,error){if raw==""{return 0,nil};n,err:=strconv.
 func env(key,fallback string)string{if v:=os.Getenv(key);v!=""{return v};return fallback}
 
 func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
-		origin:=strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")),"/")
-		allowed:=strings.TrimRight(strings.TrimSpace(os.Getenv("FRONTEND_ORIGIN")),"/")
-		w.Header().Add("Vary","Origin")
-		if origin!="" {
-			if allowed=="" || origin!=allowed { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
-			w.Header().Set("Access-Control-Allow-Origin",allowed)
-			w.Header().Set("Access-Control-Allow-Credentials","true")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
+		w.Header().Add("Vary", "Origin")
+		if origin != "" {
+			allowed := false
+			// FRONTEND_ORIGIN remains supported for existing deployments. The
+			// plural setting accepts a comma-separated list for Vercel aliases.
+			for _, key := range []string{"FRONTEND_ORIGIN", "FRONTEND_ORIGINS"} {
+				for _, candidate := range strings.Split(os.Getenv(key), ",") {
+					candidate = strings.TrimRight(strings.TrimSpace(candidate), "/")
+					if candidate != "" && origin == candidate {
+						allowed = true
+						break
+					}
+				}
+				if allowed {
+					break
+				}
+			}
+			if !allowed {
+				http.Error(w, "Origin not allowed", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
-		if r.Method==http.MethodOptions {
-			if origin=="" || allowed=="" { http.Error(w,"Origin not allowed",http.StatusForbidden); return }
-			w.Header().Set("Access-Control-Allow-Headers","Content-Type")
-			w.Header().Set("Access-Control-Allow-Methods","GET,POST,DELETE,OPTIONS")
+		if r.Method == http.MethodOptions {
+			if origin == "" {
+				http.Error(w, "Origin not allowed", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		next.ServeHTTP(w,r)
+		next.ServeHTTP(w, r)
 	})
 }
 
