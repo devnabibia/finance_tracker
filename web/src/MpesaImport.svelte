@@ -1,7 +1,7 @@
 <script>
   import { FileSpreadsheet, Upload, CheckCircle2, ShieldCheck, RefreshCw } from 'lucide-svelte';
 
-  const API = import.meta.env.VITE_API_URL || '';
+  const API = import.meta.env.PROD ? '' : (import.meta.env.VITE_API_URL || '');
   let fileInput;
   let selectedFile = null;
   let uploading = false;
