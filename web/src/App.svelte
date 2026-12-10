@@ -178,10 +178,10 @@
       {/if}
       <label class="field"><span>Email address</span><input type="email" bind:value={authForm.email} autocomplete="email" required placeholder="you@example.com" disabled={authMode === 'reset'}/></label>
       {#if authMode === 'login' || authMode === 'register'}
-        <label class="field"><span>Password</span><input type="password" bind:value={authForm.password} autocomplete={authMode === 'register' ? 'new-password' : 'current-password'} minlength={authMode === 'register' ? 6 : 1} maxlength="72" required placeholder={authMode === 'register' ? 'At least 6 characters' : 'Your password'}/></label>
+        <label class="field"><span>Password</span><input type="password" bind:value={authForm.password} autocomplete={authMode === 'register' ? 'new-password' : 'current-password'} minlength={authMode === 'register' ? 12 : 1} maxlength="72" required placeholder={authMode === 'register' ? 'At least 12 characters' : 'Your password'}/></label>
       {:else if authMode === 'reset'}
         <label class="field"><span>Six-digit code</span><input bind:value={resetCode} inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="000000"/></label>
-        <label class="field"><span>New password</span><input type="password" bind:value={resetPassword} autocomplete="new-password" minlength="6" maxlength="72" required placeholder="At least 6 characters"/></label>
+        <label class="field"><span>New password</span><input type="password" bind:value={resetPassword} autocomplete="new-password" minlength="12" maxlength="72" required placeholder="At least 12 characters"/></label>
       {/if}
       {#if authNotice}<p class="auth-subtitle" role="status">{authNotice}</p>{/if}
       {#if authError}<p class="form-error">{authError}</p>{/if}
